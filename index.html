@@ -398,7 +398,7 @@ function showBoard(f){
    `<div class="tile big"><span>Flight ${f.n+1} · spin</span><b>${spinTxt(f)} <small>rps</small></b><span>${esc(f.kind)}</span></div>`+
    `<div class="tile big"><span>Speed after the hit</span><b>${f1(f.speed_ms)} <small>m/s</small></b><span>spin effect ${f1(f.spin_effect_g)} g</span></div>`+
    (f.three_d?`<div class="three"><div class="tile"><span>${top<0?'Backspin':'Topspin'}</span><b>${f1(Math.abs(top))}</b><span>rps</span></div><div class="tile"><span>Sidespin</span><b>${f1(Math.abs(f.sidespin_rps))}</b><span>${side}</span></div><div class="tile"><span>Corkscrew</span><b>${f.corkscrew_rps==null?'–':f1(Math.abs(f.corkscrew_rps))}</b><span>${f.corkscrew_rps==null?'not seen':'rps'}</span></div></div>`:'')+
-   `<div class="fitline">Fit <b class="q-${esc(f.quality)}">${esc(f.quality)}</b> · ${f.frames} frames · spin from ${f.spin_from_curve?(f.corkscrew_rps!=null?'flight curve + '+(dotted()?'dots':'marker'):'flight curve'):(dotted()?'dots':'marker')}${f.near_limit?' · near the frame-rate limit':''}${f.distance_m!=null?' · '+f.distance_m+' m away':''}</div>`;
+   `<div class="fitline">Fit <b class="q-${esc(f.quality)}">${esc(f.quality)}</b> · ${f.frames} frames · spin from ${f.spin_from_curve?(f.corkscrew_rps!=null?'flight curve + '+(dotted()&&!sampleOn()?'dots':'marker'):'flight curve'):(dotted()&&!sampleOn()?'dots':'marker')}${f.near_limit?' · near the frame-rate limit':''}${f.distance_m!=null?' · '+f.distance_m+' m away':''}</div>`;
 }
 function showRows(){
   $('rows').innerHTML=flights.map((f,k)=>`<tr data-k="${k}" class="${(live?k===0:k===sel)?'sel':''}"><td><span class="dot" style="background:${COLORS[f.n%COLORS.length]}"></span>${f.n+1}</td><td><b>${spinTxt(f)} rps</b><br><span class="mut" style="font-size:12px">${esc(f.kind)}</span></td><td class="n">${f1(f.speed_ms)} m/s</td><td class="q-${esc(f.quality)}">${esc(f.quality)}</td></tr>`).join('');
@@ -436,8 +436,16 @@ function crop(vf,cx,cy,half,idx){
   if(w<12||h<12)return null;
   return run(vf,x0,y0,w,h,w,h,1,idx);
 }
-function frame(vf,idx){
+// Each frame is copied once and read from the copy: Safari can change a frame's pixels while
+// it is being read (decoder memory is reused), so a ball seen by the search was gone from the
+// window cut a moment later. tiny(): a 32×18 view, to count frames that changed meanwhile.
+let fc=null,fg=null,tc=null,tg=null;
+function tiny(src){if(!tc){tc=new OffscreenCanvas(32,18);tg=tc.getContext('2d',{willReadFrequently:true})}tg.clearRect(0,0,32,18);tg.drawImage(src,0,0,32,18);return tg.getImageData(0,0,32,18).data}
+function frame(orig,idx){
   const t0=performance.now();let r=null,fl=[];S.blank=false;S.cand=0;
+  if(!fc){fc=new OffscreenCanvas(S.w,S.h);fg=fc.getContext('2d');fc.close=()=>{}}
+  if(fc.width!==S.w||fc.height!==S.h){fc.width=S.w;fc.height=S.h}
+  fg.drawImage(orig,0,0,S.w,S.h);const vf=fc;
   const tr=S.tr;
   if(tr&&idx-tr.i<=4){
     let px=tr.x,py=tr.y,sp=0;const pv=S.pv;
@@ -453,8 +461,10 @@ function frame(vf,idx){
   }
   if(r&&r.found){S.pv=S.tr&&S.tr.i<idx?S.tr:S.pv;S.tr={x:r.x,y:r.y,r:r.r,i:idx}}
   else{fl=fl.concat(out(W.sl_live_tick(idx)).flights||[]);if(S.tr&&idx-S.tr.i>4){S.tr=null;S.pv=null}}
-  vf.close();
-  postMessage({type:'det',idx,blank:S.blank,cand:S.cand,found:!!(r&&r.found),x:r&&r.x,y:r&&r.y,r:r&&r.r,flights:fl,ms:performance.now()-t0});
+  let changed=false;
+  if(idx%4===0){const a=tiny(orig),b=tiny(fc);let s=0;for(let i=0;i<a.length;i+=4)s+=Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2]);changed=s/(32*18*3)>2}
+  orig.close();
+  postMessage({type:'det',idx,blank:S.blank,cand:S.cand,changed,checked:idx%4===0,found:!!(r&&r.found),x:r&&r.x,y:r&&r.y,r:r&&r.r,flights:fl,ms:performance.now()-t0});
 }
 onmessage=async e=>{
   const m=e.data;if(m.frame)m.frame=pixSrc(m.frame);
@@ -614,7 +624,7 @@ function onWorker(e){
   if(m.type==="flush"){(m.flights||[]).forEach(addFlight);return}
   if(m.type!=='det'||!L)return;
   L.inflight--;L.wms+=m.ms;L.wn++;
-  if(m.cand)L.cand=(L.cand||0)+1;if(m.blank){L.blank=(L.blank||0)+1;if(L.blank>=3){L.blank=0;frameTrouble(L,'ball finder')}}else L.blank=0;if(m.found){L.found++;L.ball={x:m.x,y:m.y,r:m.r,i:m.idx}}
+  if(m.cand)L.cand=(L.cand||0)+1;if(m.checked){L.chk=(L.chk||0)+1;if(m.changed)L.chg=(L.chg||0)+1}if(m.blank){L.blank=(L.blank||0)+1;if(L.blank>=3){L.blank=0;frameTrouble(L,'ball finder')}}else L.blank=0;if(m.found){L.found++;L.ball={x:m.x,y:m.y,r:m.r,i:m.idx}}
   (m.flights||[]).forEach(addFlight);
 }
 async function startLive(kind){
@@ -692,7 +702,7 @@ function stopLive(){
   if(worker)worker.postMessage({type:'flush'});
   if(vid.srcObject){vid.srcObject.getTracks().forEach(t=>t.stop());vid.srcObject=null}
   vid.pause();live=null;$('camStop').disabled=true;$('liveDot').hidden=true;
-  if(!L.blankSaid)status(`Stopped · ${flights.length} flight${flights.length===1?'':'s'} measured · ball found in ${L.found} of ${L.wn} frames (search hits ${L.cand||0})${L.picNote?' · '+L.picNote:''}.`);
+  if(!L.blankSaid)status(`Stopped · ${flights.length} flight${flights.length===1?'':'s'} measured · ball found in ${L.found} of ${L.wn} frames (search hits ${L.cand||0}; frames changed while read ${L.chg||0} of ${L.chk||0})${L.picNote?' · '+L.picNote:''}.`);
   if(mode==='live'){base=null;draw()}
 }
 function onFrame(now,meta){
