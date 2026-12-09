@@ -480,29 +480,6 @@ onmessage=async e=>{
       const d=g.getImageData(0,0,pw,ph).data;postMessage({type:'probe',px:[...d.subarray(4*(pw+1),4*(pw+2))],all:pw>4?[...d]:null});
     }
     else if(m.type==="flush"){postMessage({type:"flush",flights:out(W.sl_live_flush()).flights||[]})}
-    else if(m.type==='track'){
-      // Table tracking (a second worker): match the picture around each corner of the outline
-      // on a reference frame to this frame. The reference is the frame the outline was set on,
-      // then the frame of the last move followed.
-      const t0=performance.now(),vf=m.frame,w=vf.displayWidth??vf.width,h=vf.displayHeight??vf.height;
-      if(oc.width!==w||oc.height!==h){oc.width=w;oc.height=h}
-      g.clearRect(0,0,w,h);g.drawImage(vf,0,0,w,h);vf.close();
-      const d=g.getImageData(0,0,w,h).data,n=d.length;
-      if(blank(d)){postMessage({type:'track',blank:true,found:false,sent:m.corners,ms:performance.now()-t0});return}
-      if(n>cap){if(buf)W.sl_free(buf,cap);if(self.refBuf)W.sl_free(self.refBuf,cap);cap=n;buf=W.sl_alloc(cap);self.refBuf=W.sl_alloc(cap);self.ref=null}
-      new Uint8Array(W.memory.buffer,buf,n).set(d);
-      const swap=()=>{const t=self.refBuf;self.refBuf=buf;buf=t};
-      if(m.setRef||!self.ref||self.ref.w!==w||self.ref.h!==h){
-        swap();self.ref={w,h,corners:m.corners};
-        postMessage({type:'track',found:true,corners:m.corners,sent:m.corners,ms:performance.now()-t0});
-      }else{
-        const r=out(W.sl_track_corners(self.refBuf,buf,w,h,...self.ref.corners.flat()));
-        const moved=r.found&&r.corners.some((c,k)=>Math.hypot(c[0]-self.ref.corners[k][0],c[1]-self.ref.corners[k][1])>0.3);
-        // Followed a move: this frame is the reference from now on.
-        if(moved){swap();self.ref={w,h,corners:r.corners}}
-        postMessage({type:'track',found:r.found,moved,corners:moved?r.corners:m.corners,sent:m.corners,scores:r.scores,ms:performance.now()-t0});
-      }
-    }
   }catch(err){try{m.frame&&m.frame.close()}catch(_){}postMessage({type:'error',message:String(err&&err.message||err)})}
 };`;
 let worker=null,wasmBytes=null;
@@ -544,6 +521,12 @@ function frameTrouble(L,why){
 // sending pictures until they match.
 let probeWait=null;
 async function checkPictures(L,src){
+  // A live camera picture changes between two reads, so the camera is checked on one snapshot.
+  let own=null;
+  if(src instanceof HTMLVideoElement&&'VideoFrame' in window){try{own=new VideoFrame(src,{timestamp:0});src=own}catch(e){}}
+  try{await comparePictures(L,src)}finally{if(own)own.close()}
+}
+async function comparePictures(L,src){
   // The whole frame shrunk, and two windows cut out at full size (as when confirming a ball).
   const w=src.displayWidth||src.videoWidth||src.width,h=src.displayHeight||src.videoHeight||src.height;
   const tests=[{pw:32,ph:18},{pw:64,ph:36,rect:[Math.round(w*0.2),Math.round(h*0.55),64,36]},{pw:64,ph:36,rect:[Math.round(w*0.6),Math.round(h*0.3),64,36]}];
@@ -573,48 +556,6 @@ async function getWorker(){
   wk.onmessage=onWorker;worker=wk;
   return worker;
 }
-// ---------- table tracking ----------
-// While the camera runs, a second worker follows the table outline about once a second (three
-// times a second just after a move) by matching the picture around its corners, so a nudged
-// phone keeps its calibration.
-let tracker=null;
-async function getTracker(){
-  if(tracker)return tracker;
-  const t=new Worker(URL.createObjectURL(new Blob([WORKER_SRC],{type:'text/javascript'})));
-  await new Promise((res,rej)=>{t.onmessage=e=>e.data.type==='ready'?res():rej(new Error(e.data.message));t.onerror=e=>rej(new Error(e.message||'tracker failed'));t.postMessage({type:'init',wasm:wasmBytes.slice(0)})});
-  t.onmessage=onTracker;tracker=t;return t;
-}
-function maybeTrack(L,src){
-  if(!tracker||!L.running||corners.length!==4||tapMode!=='table'||busy||L.tbusy)return;
-  const now=performance.now();if(now-L.tlast<L.tint)return;
-  L.tbusy=true;L.tlast=now;
-  const key=JSON.stringify(corners),setRef=key!==L.refKey,cs=corners.map(c=>[c[0],c[1]]);L.refKey=key;
-  pic(src,src.timestamp??Math.round(now*1000)).then(vf=>{if(!L.running){vf.close();L.tbusy=false;return}tracker.postMessage({type:'track',frame:vf,corners:cs,setRef},xfer(vf))},()=>{L.tbusy=false});
-}
-function onTracker(e){
-  const m=e.data,L=live;
-  if(m.type==='error'){if(L){L.tbusy=false;frameTrouble(L,m.message)}return}
-  if(m.type!=='track'||!L)return;
-  L.tbusy=false;L.tms=m.ms;
-  L.tn=(L.tn||0)+1;if(m.found)L.tok=(L.tok||0)+1;if(m.moved)L.tmv=(L.tmv||0)+1;
-  if(m.blank){L.tblank=(L.tblank||0)+1;if(L.tblank>=2){L.tblank=0;frameTrouble(L,'table tracker')}return}
-  // Corners changed meanwhile (Find table, a tap): this answer is stale.
-  if(JSON.stringify(m.sent)!==JSON.stringify(corners.map(c=>[c[0],c[1]])))return;
-  if(!m.found){
-    L.tfail++;
-    if(L.tfail>=4&&!L.lost){L.lost=true;L.tint=1000;L.okText=$('calib').textContent;$('calib').textContent='Table lost: the camera moved too far. Hold the phone still and press Find table.'}
-    return;
-  }
-  L.tfail=0;
-  if(m.moved){
-    corners=m.corners;L.refKey=JSON.stringify(corners);recalibrate();L.tint=300;L.moving=true;L.lost=false;
-    if(calib&&calib.ok)$('calib').textContent='Camera moved: outline followed. '+$('calib').textContent;
-  }else if(L.moving||L.lost){
-    // Settled (or found again where it was): back to the plain message, no restart.
-    const c=$('calib');c.textContent=L.lost&&L.okText?L.okText:c.textContent.replace('Camera moved: outline followed. ','');
-    L.moving=false;L.lost=false;L.tint=1000;
-  }
-}
 function addFlight(f){
   f.n=live?live.count++:flights.length;flights.unshift(f);if(flights.length>50)flights.pop();
   showBoard(f);showRows();
@@ -634,7 +575,6 @@ async function startLive(kind){
   if(busy)return;stopLive();
   try{
     await loadWasm();const wk=await getWorker();
-    try{await getTracker()}catch(e){}
     let fps=60,note='',w,h,dec=null;
     if(kind==='camera'){
       if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error('This browser gives no camera access here. Open SpinLab from its own web address in Safari.');
@@ -655,7 +595,7 @@ async function startLive(kind){
       dec={t,read:makeReader(b)};w=t.width;h=t.height;fps=t.fps;
       corners=[];note=' · rendered test video';
     }
-    live={kind,w,h,fps:Math.round(fps),running:true,tlast:0,tint:1000,tbusy:false,tfail:0,moving:false,lost:false,t0:null,last:-1,ball:null,count:0,inflight:0,dropped:0,seen:0,found:0,wms:0,wn:0};
+    live={kind,w,h,fps:Math.round(fps),running:true,t0:null,last:-1,ball:null,count:0,inflight:0,dropped:0,seen:0,found:0,wms:0,wn:0};
     flights=[];showRows();showBoard(null);$('truth').textContent=kind==='sample'?TRUTH:'';
     setStage(w,h);vid.hidden=kind!=='camera';$('liveDot').hidden=false;
     recalibrate();wk.postMessage({type:'begin',cfg:cfg()});
@@ -681,7 +621,6 @@ async function playSample(L,s){
     L.seen++;L.last=idx;
     ctx.drawImage(f,0,0,L.w,L.h);
     if(!L.snap){await checkPictures(L,f);L.snap=ctx.getImageData(0,0,L.w,L.h);if(!findTable(L.snap,true)){corners=CORNERS.map(c=>c.slice());recalibrate()}worker.postMessage({type:'begin',cfg:cfg()})}
-    maybeTrack(L,f);
     if(L.inflight>3){L.dropped++;f.close()}
     else if(frameMode!=='vf'){L.inflight++;let b=null;try{b=await pic(f,0)}catch(e){}f.close();if(b)worker.postMessage({type:'frame',frame:b,idx},xfer(b));else{L.inflight--;L.dropped++}}
     else{L.inflight++;worker.postMessage({type:'frame',frame:f,idx},[f])}
@@ -705,7 +644,7 @@ function stopLive(){
   if(worker)worker.postMessage({type:'flush'});
   if(vid.srcObject){vid.srcObject.getTracks().forEach(t=>t.stop());vid.srcObject=null}
   vid.pause();live=null;$('camStop').disabled=true;$('liveDot').hidden=true;
-  if(!L.blankSaid)status(`Stopped · ${flights.length} flight${flights.length===1?'':'s'} measured · ball found in ${L.found} of ${L.wn} frames (search hits ${L.cand||0}; frames changed while read ${L.chg||0} of ${L.chk||0}) · table checks ${L.tn||0}, matched ${L.tok||0}, moves followed ${L.tmv||0}${L.kind==='camera'?' · '+($('ballKind').value==='Dotted'?'white ball with dots':'two-tone ball, hue '+$('hue').value+'°'):''}${L.picNote?' · '+L.picNote:''}.`);
+  if(!L.blankSaid)status(`Stopped · ${flights.length} flight${flights.length===1?'':'s'} measured · ball found in ${L.found} of ${L.wn} frames (search hits ${L.cand||0}; frames changed while read ${L.chg||0} of ${L.chk||0})${L.kind==='camera'?' · '+($('ballKind').value==='Dotted'?'white ball with dots':'two-tone ball, hue '+$('hue').value+'°'):''}${L.picNote?' · '+L.picNote:''}.`);
   if(mode==='live'){base=null;draw()}
 }
 function onFrame(now,meta){
@@ -721,7 +660,6 @@ function onFrame(now,meta){
     L.last=idx;L.seen++;
     if(L.inflight>3)L.dropped++;
     else{L.inflight++;pic(vid,Math.round(t*1e6)).then(vf=>{if(!L.running){vf.close();return}worker.postMessage({type:'frame',frame:vf,idx},xfer(vf))},()=>{L.inflight--;L.dropped++})}
-    maybeTrack(L,vid);
     if(L.seen%20===0&&!L.blankSaid)status(`${L.note} · ball in ${L.found} of ${L.wn} frames · ${(L.wms/Math.max(1,L.wn)).toFixed(0)} ms each${L.dropped?' · '+L.dropped+' frames skipped':''}`);
     draw(L.ball&&L.last-L.ball.i<=3?L.ball:null);
   }
