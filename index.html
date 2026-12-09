@@ -413,12 +413,15 @@ const out=p=>JSON.parse(dec.decode(new Uint8Array(W.memory.buffer,p,W.sl_out_len
 function callJ(fn,o){const b=enc.encode(JSON.stringify(o)),p=W.sl_alloc(b.length);new Uint8Array(W.memory.buffer,p,b.length).set(b);const r=out(fn(p,b.length));W.sl_free(p,b.length);return r}
 let buf=0,cap=0;
 // Nothing drawn (all transparent): the browser could not draw the frame it was sent.
-const blank=d=>{const n=d.length;for(let k=0;k<16;k++)if(d[(Math.floor(n/4*(k+0.5)/16)<<2)+3])return false;return true};
+const blank=d=>{const n=d.length/4,p=[];let a=0;for(let k=0;k<16;k++){const i=Math.floor(n*(k+0.5)/16)<<2;a|=d[i+3];p.push(d[i]+d[i+1]+d[i+2])}return !a||Math.max(...p)-Math.min(...p)<4};
+// Raw pixels (the fallback that always works) arrive as {pixels,w,h}: put them on a canvas to draw from.
+let pc=null,pg=null;
+function pixSrc(f){if(!f||!f.pixels)return f;if(!pc){pc=new OffscreenCanvas(f.w,f.h);pg=pc.getContext('2d');pc.close=()=>{}}if(pc.width!==f.w||pc.height!==f.h){pc.width=f.w;pc.height=f.h}pg.putImageData(new ImageData(new Uint8ClampedArray(f.pixels),f.w,f.h),0,0);return pc}
 function run(vf,sx,sy,sw,sh,dw,dh,scale,idx){
   if(oc.width!==dw||oc.height!==dh){oc.width=dw;oc.height=dh}
   g.clearRect(0,0,dw,dh);g.drawImage(vf,sx,sy,sw,sh,0,0,dw,dh);
   const d=g.getImageData(0,0,dw,dh).data,n=d.length;
-  if(blank(d)){S.blank=true;return{found:false}}
+  if(scale>1&&blank(d)){S.blank=true;return{found:false}}
   if(n>cap){if(buf)W.sl_free(buf,cap);cap=n;buf=W.sl_alloc(cap)}
   new Uint8Array(W.memory.buffer,buf,n).set(d);
   return out(W.sl_live_frame(buf,dw,dh,sx,sy,scale,idx));
@@ -450,15 +453,15 @@ function frame(vf,idx){
   postMessage({type:'det',idx,blank:S.blank,found:!!(r&&r.found),x:r&&r.x,y:r&&r.y,r:r&&r.r,flights:fl,ms:performance.now()-t0});
 }
 onmessage=async e=>{
-  const m=e.data;
+  const m=e.data;if(m.frame)m.frame=pixSrc(m.frame);
   try{
     if(m.type==='init'){const stub=new Proxy({},{get:()=>()=>{throw new Error('import')}});W=(await WebAssembly.instantiate(m.wasm,new Proxy({},{get:()=>stub}))).instance.exports;oc=new OffscreenCanvas(16,16);g=oc.getContext('2d',{willReadFrequently:true});postMessage({type:'ready'})}
     else if(m.type==='begin'){callJ(W.sl_begin,m.cfg);S={w:m.cfg.width,h:m.cfg.height,tr:null,pv:null}}
     else if(m.type==='frame'){frame(m.frame,m.idx)}
     else if(m.type==='probe'){
       // Can this browser draw the kind of picture sent here? (Answers with one pixel.)
-      const f=m.frame;oc.width=4;oc.height=4;g.clearRect(0,0,4,4);g.drawImage(f,0,0,4,4);f.close();
-      postMessage({type:'probe',px:[...g.getImageData(1,1,1,1).data]});
+      const f=m.frame,pw=m.w||4,ph=m.h||4;oc.width=pw;oc.height=ph;g.clearRect(0,0,pw,ph);g.drawImage(f,0,0,pw,ph);f.close();
+      const d=g.getImageData(0,0,pw,ph).data;postMessage({type:'probe',px:[...d.subarray(4*(pw+1),4*(pw+2))],all:pw>4?[...d]:null});
     }
     else if(m.type==="flush"){postMessage({type:"flush",flights:out(W.sl_live_flush()).flights||[]})}
     else if(m.type==='track'){
@@ -496,17 +499,48 @@ async function probeFrames(wk){
   const ok=r=>r&&r.px&&Math.abs(r.px[0]-200)<40&&Math.abs(r.px[1]-40)<40&&Math.abs(r.px[2]-90)<40&&r.px[3]>200;
   if('VideoFrame' in window){try{if(ok(await ask(new VideoFrame(c,{timestamp:0}))))return 'vf'}catch(e){}}
   try{if(ok(await ask(await createImageBitmap(c))))return 'bitmap'}catch(e){}
-  throw new Error('This browser can\'t pass camera pictures to the analysis. Update iOS and use Safari.');
+  return 'pixels';
 }
-// The picture for a worker from a video element or a VideoFrame (which stays the caller's).
+// The picture for a worker from a video element or a VideoFrame (which stays the caller's):
+// a VideoFrame, an ImageBitmap, or raw pixels read here (a copy, but always the same picture).
+const MODES=['vf','bitmap','pixels'],MODE_NAME={vf:'video frames',bitmap:'bitmaps',pixels:'raw pixels'};
+let pixCv=null,pixCx=null;
 function pic(src,ts){
   if(frameMode==='bitmap')return createImageBitmap(src);
+  if(frameMode==='pixels'){
+    const w=src.displayWidth||src.videoWidth||src.width,h=src.displayHeight||src.videoHeight||src.height;
+    if(!pixCv){pixCv=document.createElement('canvas');pixCx=pixCv.getContext('2d',{willReadFrequently:true})}
+    if(pixCv.width!==w||pixCv.height!==h){pixCv.width=w;pixCv.height=h}
+    pixCx.drawImage(src,0,0,w,h);const d=pixCx.getImageData(0,0,w,h).data;
+    return Promise.resolve(Object.defineProperty({pixels:d.buffer,w,h},'close',{value:()=>{}}));
+  }
   return Promise.resolve(src instanceof VideoFrame?src.clone():new VideoFrame(src,{timestamp:ts}));
 }
-// Frames failed in a worker (an error, or drawn blank): from now on send bitmaps.
+const xfer=v=>[v.pixels||v];
+// Frames failed in a worker (an error, or drawn blank): from now on use the next way of sending them.
 function frameTrouble(L,why){
-  if(frameMode!=='vf'){if(L&&!L.blankSaid){L.blankSaid=true;status('The analysis receives blank pictures on this browser ('+why+'). Update iOS and use Safari.',true)}return}
-  frameMode='bitmap';if(L)L.note+=' · pictures sent as bitmaps';
+  const k=MODES.indexOf(frameMode);
+  if(k>=MODES.length-1){if(L&&!L.blankSaid){L.blankSaid=true;status('The analysis can\'t read the pictures on this browser ('+why+'). Update iOS and use Safari.',true)}return}
+  frameMode=MODES[k+1];if(L)L.note+=' · pictures sent as '+MODE_NAME[frameMode];
+}
+// Check, on a real frame, that the analysis worker reads the same picture as this page: Safari
+// can draw a decoded or camera frame black or in other colours in a worker. Tries each way of
+// sending pictures until they match.
+let probeWait=null;
+async function checkPictures(L,src){
+  const W2=32,H2=18,c=document.createElement('canvas');c.width=W2;c.height=H2;
+  const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(src,0,0,W2,H2);const a=x.getImageData(0,0,W2,H2).data;
+  const diffs=[];
+  for(let k=Math.max(0,MODES.indexOf(frameMode));k<MODES.length;k++){
+    frameMode=MODES[k];let r=null;
+    try{const f=await pic(src,0);r=await new Promise(res=>{const t=setTimeout(()=>{probeWait=null;res(null)},3000);probeWait=m=>{clearTimeout(t);probeWait=null;res(m)};worker.postMessage({type:'probe',frame:f,w:W2,h:H2},xfer(f))})}catch(e){}
+    let d=255;
+    if(r&&r.all){let s=0,n=0;for(let i=0;i<a.length;i+=4)for(let j=0;j<3;j++){s+=Math.abs(a[i+j]-r.all[i+j]);n++}d=s/n}
+    diffs.push(MODE_NAME[frameMode]+' '+d.toFixed(0));
+    if(d<12)break;
+  }
+  L.picNote='pictures: '+MODE_NAME[frameMode]+(diffs.length>1?' (differences '+diffs.join(', ')+')':'');
+  L.note+=' · '+L.picNote;
 }
 async function getWorker(){
   if(worker)return worker;
@@ -534,7 +568,7 @@ function maybeTrack(L,src){
   const now=performance.now();if(now-L.tlast<L.tint)return;
   L.tbusy=true;L.tlast=now;
   const key=JSON.stringify(corners),setRef=key!==L.refKey,cs=corners.map(c=>[c[0],c[1]]);L.refKey=key;
-  pic(src,src.timestamp??Math.round(now*1000)).then(vf=>{if(!L.running){vf.close();L.tbusy=false;return}tracker.postMessage({type:'track',frame:vf,corners:cs,setRef},[vf])},()=>{L.tbusy=false});
+  pic(src,src.timestamp??Math.round(now*1000)).then(vf=>{if(!L.running){vf.close();L.tbusy=false;return}tracker.postMessage({type:'track',frame:vf,corners:cs,setRef},xfer(vf))},()=>{L.tbusy=false});
 }
 function onTracker(e){
   const m=e.data,L=live;
@@ -566,7 +600,8 @@ function addFlight(f){
 }
 function onWorker(e){
   const m=e.data,L=live;
-  if(m.type==='error'){if(L){L.inflight=Math.max(0,L.inflight-1);L.errs=(L.errs||0)+1;L.lastErr=m.message;if(L.errs>=3&&frameMode==='vf'){L.errs=0;frameTrouble(L,m.message)}else if(frameMode!=='vf')status('Analysis error: '+m.message,true)}return}
+  if(probeWait&&(m.type==='probe'||m.type==='error')){probeWait(m);return}
+  if(m.type==='error'){if(L){L.inflight=Math.max(0,L.inflight-1);L.errs=(L.errs||0)+1;L.lastErr=m.message;if(L.errs>=3&&frameMode!=='pixels'){L.errs=0;frameTrouble(L,m.message)}else if(frameMode==='pixels')status('Analysis error: '+m.message,true)}return}
   if(m.type==="flush"){(m.flights||[]).forEach(addFlight);return}
   if(m.type!=='det'||!L)return;
   L.inflight--;L.wms+=m.ms;L.wn++;
@@ -605,7 +640,7 @@ async function startLive(kind){
     $('camStop').disabled=false;
     live.note=`${w}×${h} at ${live.fps} fps`+note+(live.fps<50?' · below 50 fps spin is less certain':'');
     status(live.note);
-    if(kind==='camera'){vid.requestVideoFrameCallback(onFrame);if(corners.length<4)setTimeout(()=>{if(live&&live.kind==='camera'&&corners.length<4&&findTable(snapshot(),true)&&worker)worker.postMessage({type:'begin',cfg:cfg()})},1000)}
+    if(kind==='camera'){await checkPictures(live,vid);status(live.note);vid.requestVideoFrameCallback(onFrame);if(corners.length<4)setTimeout(()=>{if(live&&live.kind==='camera'&&corners.length<4&&findTable(snapshot(),true)&&worker)worker.postMessage({type:'begin',cfg:cfg()})},1000)}
     else playSample(live,dec);
   }catch(e){status(e.message||String(e),true);stopLive()}
 }
@@ -623,10 +658,10 @@ async function playSample(L,s){
     if(!L.running){f.close();return}
     L.seen++;L.last=idx;
     ctx.drawImage(f,0,0,L.w,L.h);
-    if(!L.snap){L.snap=ctx.getImageData(0,0,L.w,L.h);if(!findTable(L.snap,true)){corners=CORNERS.map(c=>c.slice());recalibrate()}worker.postMessage({type:'begin',cfg:cfg()})}
+    if(!L.snap){await checkPictures(L,f);L.snap=ctx.getImageData(0,0,L.w,L.h);if(!findTable(L.snap,true)){corners=CORNERS.map(c=>c.slice());recalibrate()}worker.postMessage({type:'begin',cfg:cfg()})}
     maybeTrack(L,f);
     if(L.inflight>3){L.dropped++;f.close()}
-    else if(frameMode==='bitmap'){L.inflight++;let b=null;try{b=await createImageBitmap(f)}catch(e){}f.close();if(b)worker.postMessage({type:'frame',frame:b,idx},[b]);else{L.inflight--;L.dropped++}}
+    else if(frameMode!=='vf'){L.inflight++;let b=null;try{b=await pic(f,0)}catch(e){}f.close();if(b)worker.postMessage({type:'frame',frame:b,idx},xfer(b));else{L.inflight--;L.dropped++}}
     else{L.inflight++;worker.postMessage({type:'frame',frame:f,idx},[f])}
     if(L.seen%20===0&&!L.blankSaid)status(`${L.note} · ball in ${L.found} of ${L.wn} frames · ${(L.wms/Math.max(1,L.wn)).toFixed(0)} ms each${L.dropped?' · '+L.dropped+' frames skipped':''}`);
     draw(L.ball&&L.last-L.ball.i<=3?L.ball:null);
@@ -648,7 +683,7 @@ function stopLive(){
   if(worker)worker.postMessage({type:'flush'});
   if(vid.srcObject){vid.srcObject.getTracks().forEach(t=>t.stop());vid.srcObject=null}
   vid.pause();live=null;$('camStop').disabled=true;$('liveDot').hidden=true;
-  if(!L.blankSaid)status(`Stopped · ${flights.length} flight${flights.length===1?'':'s'} measured · ball found in ${L.found} of ${L.wn} frames.`);
+  if(!L.blankSaid)status(`Stopped · ${flights.length} flight${flights.length===1?'':'s'} measured · ball found in ${L.found} of ${L.wn} frames${L.picNote?' · '+L.picNote:''}.`);
   if(mode==='live'){base=null;draw()}
 }
 function onFrame(now,meta){
@@ -658,7 +693,7 @@ function onFrame(now,meta){
   if(idx>L.last){
     L.last=idx;L.seen++;
     if(L.inflight>3)L.dropped++;
-    else{L.inflight++;pic(vid,Math.round(t*1e6)).then(vf=>{if(!L.running){vf.close();return}worker.postMessage({type:'frame',frame:vf,idx},[vf])},()=>{L.inflight--;L.dropped++})}
+    else{L.inflight++;pic(vid,Math.round(t*1e6)).then(vf=>{if(!L.running){vf.close();return}worker.postMessage({type:'frame',frame:vf,idx},xfer(vf))},()=>{L.inflight--;L.dropped++})}
     maybeTrack(L,vid);
     if(L.seen%20===0&&!L.blankSaid)status(`${L.note} · ball in ${L.found} of ${L.wn} frames · ${(L.wms/Math.max(1,L.wn)).toFixed(0)} ms each${L.dropped?' · '+L.dropped+' frames skipped':''}`);
     draw(L.ball&&L.last-L.ball.i<=3?L.ball:null);
