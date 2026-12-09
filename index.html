@@ -227,7 +227,7 @@ function recalibrate(){
   if(s&&W&&corners.length===4)calib=callJ(W.sl_calibrate,cfg());
   const c=$('calib');
   if(corners.length<4)c.textContent=corners.length?`Corner ${corners.length+1} of 4: keep going round the table.`:(s?(tapMode==='corners'?'Tap the four table corners, going round the table.':'Tap the table top on the picture, or Find table.'):'');
-  else if(calib&&calib.ok){c.textContent=`Table set: camera ${calib.height_m.toFixed(2)} m high, ${calib.distance_m.toFixed(2)} m from the table, ${calib.fov_deg.toFixed(0)}° view.`;if(calib.fov_estimated)$('fov').value=Math.round(calib.fov_deg)}
+  else if(calib&&calib.ok){c.textContent=`Table set: camera ${calib.height_m.toFixed(2)} m high, ${calib.distance_m.toFixed(2)} m from the table, ${calib.fov_deg.toFixed(0)}° view.`;const lim=Math.max(6,0.012*s.w);if(calib.reprojection_px>lim)c.textContent+=` These corners don't fit one camera view (up to ${Math.round(calib.reprojection_px)} px off), so measurements will be rough. Filming a screen does this; otherwise check the corners.`;if(calib.fov_estimated)$('fov').value=Math.round(calib.fov_deg)}
   else c.textContent='Those corners are not a table seen from above. Tap corners again, going round the table.';
   if(live&&live.running&&worker){worker.postMessage({type:"begin",cfg:cfg()});live.tr=null}
   draw();
@@ -237,6 +237,7 @@ function draw(ball){
   const sc=Math.max(1,s.w/900);
   if(live){if(live.kind==="camera")ctx.clearRect(0,0,cv.width,cv.height)}else if(base)ctx.putImageData(base,0,0);else return;
   if(calib&&calib.ok){ctx.strokeStyle='rgba(120,230,255,.9)';ctx.lineWidth=2*sc;for(const [a,b,c,d] of calib.lines){ctx.beginPath();ctx.moveTo(a,b);ctx.lineTo(c,d);ctx.stroke()}}
+  if(corners.length===4){ctx.save();ctx.strokeStyle='rgba(255,122,26,.9)';ctx.lineWidth=1.5*sc;ctx.setLineDash([6*sc,5*sc]);ctx.beginPath();corners.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.closePath();ctx.stroke();ctx.restore()}
   corners.forEach(([x,y],i)=>{ctx.fillStyle='#ff7a1a';ctx.beginPath();ctx.arc(x,y,7*sc,0,7);ctx.fill();ctx.fillStyle='#fff';ctx.font=`700 ${18*sc}px Inter,sans-serif`;ctx.fillText(i+1,x+9*sc,y-9*sc)});
   const shown=live?flights.slice(0,3):flights;
   shown.forEach((f,k)=>{
