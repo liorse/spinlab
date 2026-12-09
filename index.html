@@ -421,7 +421,23 @@ const blank=d=>{const n=d.length/4,p=[];let a=0;for(let k=0;k<16;k++){const i=Ma
 // Raw pixels (the fallback that always works) arrive as {pixels,w,h}: put them on a canvas to draw from.
 let pc=null,pg=null;
 function pixSrc(f){if(!f||!f.pixels)return f;if(!pc){pc=new OffscreenCanvas(f.w,f.h);pg=pc.getContext('2d');pc.close=()=>{}}if(pc.width!==f.w||pc.height!==f.h){pc.width=f.w;pc.height=f.h}pg.putImageData(new ImageData(new Uint8ClampedArray(f.pixels),f.w,f.h),0,0);return pc}
+// A frame's own pixel data, copied into WebAssembly memory (VideoFrame.copyTo): Rust turns
+// just the part it needs into RGB. Much cheaper than drawing on a canvas and reading back.
+const RAW={};let rawPtr=0,rawCap=0;
+async function copyRaw(vf){
+  const size=vf.allocationSize();
+  if(size>rawCap){if(rawPtr)W.sl_free(rawPtr,rawCap);rawCap=size;rawPtr=W.sl_alloc(size)}
+  const lay=await vf.copyTo(new Uint8Array(W.memory.buffer,rawPtr,size));
+  const vr=vf.visibleRect,w=vr.width,h=vr.height,cs=vf.colorSpace||{},p=k=>lay[k]||{offset:0,stride:0};
+  const nm=enc.encode(vf.format||'none'),np=W.sl_alloc(nm.length);new Uint8Array(W.memory.buffer,np,nm.length).set(nm);
+  const mat=cs.matrix||(w>=1280?'bt709':'smpte170m');
+  const r=out(W.sl_raw_set(rawPtr,size,np,nm.length,w,h,p(0).offset,p(0).stride,p(1).offset,p(1).stride,p(2).offset,p(2).stride,mat==='bt709'?1:0,cs.fullRange?1:0));
+  W.sl_free(np,nm.length);
+  if(r.error)throw new Error(r.error);
+  return{w,h};
+}
 function run(vf,sx,sy,sw,sh,dw,dh,scale,idx){
+  if(vf===RAW)return out(W.sl_live_raw(sx,sy,sw,sh,dw,dh,scale,idx));
   if(oc.width!==dw||oc.height!==dh){oc.width=dw;oc.height=dh}
   g.clearRect(0,0,dw,dh);g.drawImage(vf,sx,sy,sw,sh,0,0,dw,dh);
   const d=g.getImageData(0,0,dw,dh).data,n=d.length;
@@ -441,11 +457,14 @@ function crop(vf,cx,cy,half,idx){
 // window cut a moment later. tiny(): a 32×18 view, to count frames that changed meanwhile.
 let fc=null,fg=null,tc=null,tg=null;
 function tiny(src){if(!tc){tc=new OffscreenCanvas(32,18);tg=tc.getContext('2d',{willReadFrequently:true})}tg.clearRect(0,0,32,18);tg.drawImage(src,0,0,32,18);return tg.getImageData(0,0,32,18).data}
-function frame(orig,idx){
-  const t0=performance.now();let r=null,fl=[];S.blank=false;S.cand=0;
-  if(!fc){fc=new OffscreenCanvas(S.w,S.h);fg=fc.getContext('2d');fc.close=()=>{}}
-  if(fc.width!==S.w||fc.height!==S.h){fc.width=S.w;fc.height=S.h}
-  fg.drawImage(orig,0,0,S.w,S.h);const vf=fc;
+async function frame(orig,idx,raw){
+  const t0=performance.now();let r=null,fl=[];S.blank=false;S.cand=0;let vf;
+  if(raw){const d=await copyRaw(orig);orig.close();if(d.w!==S.w||d.h!==S.h)throw new Error('frame is '+d.w+'×'+d.h);vf=RAW}
+  else{
+    if(!fc){fc=new OffscreenCanvas(S.w,S.h);fg=fc.getContext('2d');fc.close=()=>{}}
+    if(fc.width!==S.w||fc.height!==S.h){fc.width=S.w;fc.height=S.h}
+    fg.drawImage(orig,0,0,S.w,S.h);vf=fc;
+  }
   const tr=S.tr;
   if(tr&&idx-tr.i<=4){
     let px=tr.x,py=tr.y,sp=0;const pv=S.pv;
@@ -461,19 +480,35 @@ function frame(orig,idx){
   }
   if(r&&r.found){S.pv=S.tr&&S.tr.i<idx?S.tr:S.pv;S.tr={x:r.x,y:r.y,r:r.r,i:idx}}
   else{fl=fl.concat(out(W.sl_live_tick(idx)).flights||[]);if(S.tr&&idx-S.tr.i>4){S.tr=null;S.pv=null}}
-  let changed=false;
-  if(idx%4===0){const a=tiny(orig),b=tiny(fc);let s=0;for(let i=0;i<a.length;i+=4)s+=Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2]);changed=s/(32*18*3)>2}
-  orig.close();
-  postMessage({type:'det',idx,blank:S.blank,cand:S.cand,changed,checked:idx%4===0,found:!!(r&&r.found),x:r&&r.x,y:r&&r.y,r:r&&r.r,flights:fl,ms:performance.now()-t0});
+  let changed=false;const checked=!raw&&idx%4===0;
+  if(checked){const a=tiny(orig),b=tiny(fc);let s=0;for(let i=0;i<a.length;i+=4)s+=Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2]);changed=s/(32*18*3)>2}
+  if(!raw)orig.close();
+  postMessage({type:'det',idx,blank:S.blank,cand:S.cand,changed,checked,found:!!(r&&r.found),x:r&&r.x,y:r&&r.y,r:r&&r.r,flights:fl,ms:performance.now()-t0});
 }
-onmessage=async e=>{
+let chain=Promise.resolve();
+onmessage=e=>{chain=chain.then(()=>handle(e))};
+const handle=async e=>{
   const m=e.data;if(m.frame)m.frame=pixSrc(m.frame);
   try{
     if(m.type==='init'){const stub=new Proxy({},{get:()=>()=>{throw new Error('import')}});W=(await WebAssembly.instantiate(m.wasm,new Proxy({},{get:()=>stub}))).instance.exports;oc=new OffscreenCanvas(16,16);g=oc.getContext('2d',{willReadFrequently:true});postMessage({type:'ready'})}
     else if(m.type==='begin'){callJ(W.sl_begin,m.cfg);S={w:m.cfg.width,h:m.cfg.height,tr:null,pv:null}}
-    else if(m.type==='frame'){frame(m.frame,m.idx)}
+    else if(m.type==='frame'){await frame(m.frame,m.idx,m.raw)}
+    else if(m.type==='bench'){
+      // How long the whole-frame part of frame() takes with this kind of picture.
+      const f=m.frame,t0=performance.now();
+      if(m.raw){const d=await copyRaw(f);f.close();out(W.sl_raw_probe(0,0,d.w,d.h,32,18))}
+      else{
+        const fw=f.displayWidth??f.width,fh=f.displayHeight??f.height;
+        if(!self.bc){self.bc=new OffscreenCanvas(fw,fh);self.bg=self.bc.getContext('2d')}
+        if(self.bc.width!==fw||self.bc.height!==fh){self.bc.width=fw;self.bc.height=fh}
+        self.bg.drawImage(f,0,0,fw,fh);f.close();
+        const dw=Math.round(fw/3),dh=Math.round(fh/3);oc.width=dw;oc.height=dh;g.drawImage(self.bc,0,0,dw,dh);g.getImageData(0,0,dw,dh);
+      }
+      postMessage({type:'bench',ms:performance.now()-t0});
+    }
     else if(m.type==='probe'){
       // Can this browser draw the kind of picture sent here? (Answers with one pixel.)
+      if(m.raw){const d=await copyRaw(m.frame);m.frame.close();const pw=m.w,ph=m.h,q=m.rect||[0,0,d.w,d.h];const r=out(W.sl_raw_probe(q[0],q[1],q[2],q[3],pw,ph));if(r.error)throw new Error(r.error);postMessage({type:'probe',all:r.all});return}
       const f=m.frame,pw=m.w||4,ph=m.h||4;oc.width=pw;oc.height=ph;g.clearRect(0,0,pw,ph);if(m.rect){// As frame() does: copy the whole frame, then cut the window from the copy.
         const fw=f.displayWidth??f.width,fh=f.displayHeight??f.height,cc=new OffscreenCanvas(fw,fh);cc.getContext('2d').drawImage(f,0,0,fw,fh);g.drawImage(cc,...m.rect,0,0,pw,ph)}
       else g.drawImage(f,0,0,pw,ph);f.close();
@@ -496,7 +531,7 @@ async function probeFrames(wk){
 }
 // The picture for a worker from a video element or a VideoFrame (which stays the caller's):
 // a VideoFrame, an ImageBitmap, or raw pixels read here (a copy, but always the same picture).
-const MODES=['vf','bitmap','pixels'],MODE_NAME={vf:'video frames',bitmap:'bitmaps',pixels:'raw pixels'};
+const MODES=['raw','vf','bitmap','pixels'],MODE_NAME={raw:'raw frames',vf:'video frames',bitmap:'bitmaps',pixels:'raw pixels'};
 let pixCv=null,pixCx=null;
 function pic(src,ts){
   if(frameMode==='bitmap')return createImageBitmap(src);
@@ -531,8 +566,11 @@ async function comparePictures(L,src){
   const w=src.displayWidth||src.videoWidth||src.width,h=src.displayHeight||src.videoHeight||src.height;
   const tests=[{pw:32,ph:18},{pw:64,ph:36,rect:[Math.round(w*0.2),Math.round(h*0.55),64,36]},{pw:64,ph:36,rect:[Math.round(w*0.6),Math.round(h*0.3),64,36]}];
   for(const t of tests){const c=document.createElement('canvas');c.width=t.pw;c.height=t.ph;const x=c.getContext('2d',{willReadFrequently:true});if(t.rect)x.drawImage(src,...t.rect,0,0,t.pw,t.ph);else x.drawImage(src,0,0,t.pw,t.ph);t.a=x.getImageData(0,0,t.pw,t.ph).data}
-  const ask=(f,t)=>new Promise(res=>{const tm=setTimeout(()=>{probeWait=null;res(null)},3000);probeWait=m=>{clearTimeout(tm);probeWait=null;res(m)};worker.postMessage({type:'probe',frame:f,w:t.pw,h:t.ph,rect:t.rect},xfer(f))});
-  const diffs=[];
+  const send=(msg,f)=>new Promise(res=>{const tm=setTimeout(()=>{probeWait=null;res(null)},3000);probeWait=m=>{clearTimeout(tm);probeWait=null;res(m)};worker.postMessage({...msg,frame:f,raw:frameMode==='raw'},xfer(f))});
+  const ask=(f,t)=>send({type:'probe',w:t.pw,h:t.ph,rect:t.rect},f);
+  // Time of the whole-frame work, best of 3.
+  const bench=async()=>{let best=Infinity;for(let i=0;i<3;i++){try{const r=await send({type:'bench'},await pic(src,0));if(r&&r.ms!=null)best=Math.min(best,r.ms)}catch(e){}}return best};
+  const diffs=[];let rawMs=null,timing='';
   for(let k=Math.max(0,MODES.indexOf(frameMode));k<MODES.length;k++){
     frameMode=MODES[k];const ds=[];
     for(const t of tests){
@@ -541,9 +579,17 @@ async function comparePictures(L,src){
       ds.push(d.toFixed(0));
     }
     diffs.push(MODE_NAME[frameMode]+' '+ds.join('/'));
-    if(Math.max(...ds.map(Number))<12)break;
+    const ok=Math.max(...ds.map(Number))<12;
+    // Raw frames (the copy is cheap where frames sit in shared memory, as on a phone; on a
+    // PC graphics card it is a slow read-back): kept unless the next way is faster.
+    if(frameMode==='raw'){if(ok)rawMs=await bench();continue}
+    if(rawMs!=null){
+      if(ok){const ms=await bench();timing=' · whole frame: raw '+rawMs.toFixed(1)+' ms, '+MODE_NAME[frameMode]+' '+ms.toFixed(1)+' ms';if(ms<rawMs)break}
+      frameMode='raw';break;
+    }
+    if(ok)break;
   }
-  L.picNote='pictures: '+MODE_NAME[frameMode]+' (differences '+diffs.join(', ')+')';
+  L.picNote='pictures: '+MODE_NAME[frameMode]+' (differences '+diffs.join(', ')+timing+')';
   L.note+=' · '+L.picNote;
 }
 async function getWorker(){
@@ -552,7 +598,9 @@ async function getWorker(){
   if(!wasmBytes)wasmBytes=await (await fetch('spinlab.wasm')).arrayBuffer();
   const wk=new Worker(URL.createObjectURL(new Blob([WORKER_SRC],{type:'text/javascript'})));
   await new Promise((res,rej)=>{wk.onmessage=e=>e.data.type==='ready'?res():rej(new Error(e.data.message));wk.onerror=e=>rej(new Error(e.message||'worker failed'));wk.postMessage({type:'init',wasm:wasmBytes.slice(0)})});
-  frameMode=new URLSearchParams(location.search).get('frames')||await probeFrames(wk);
+  const forced=new URLSearchParams(location.search).get('frames');
+  frameMode=forced||await probeFrames(wk);
+  if(!forced&&frameMode==='vf'&&'copyTo' in VideoFrame.prototype)frameMode='raw';
   wk.onmessage=onWorker;worker=wk;
   return worker;
 }
@@ -563,7 +611,7 @@ function addFlight(f){
 }
 function onWorker(e){
   const m=e.data,L=live;
-  if(probeWait&&(m.type==='probe'||m.type==='error')){probeWait(m);return}
+  if(probeWait&&(m.type==='probe'||m.type==='bench'||m.type==='error')){probeWait(m);return}
   if(m.type==='error'){if(L){L.inflight=Math.max(0,L.inflight-1);L.errs=(L.errs||0)+1;L.lastErr=m.message;if(L.errs>=3&&frameMode!=='pixels'){L.errs=0;frameTrouble(L,m.message)}else if(frameMode==='pixels')status('Analysis error: '+m.message,true)}return}
   if(m.type==="flush"){(m.flights||[]).forEach(addFlight);return}
   if(m.type!=='det'||!L)return;
@@ -622,8 +670,8 @@ async function playSample(L,s){
     ctx.drawImage(f,0,0,L.w,L.h);
     if(!L.snap){await checkPictures(L,f);L.snap=ctx.getImageData(0,0,L.w,L.h);if(!findTable(L.snap,true)){corners=CORNERS.map(c=>c.slice());recalibrate()}worker.postMessage({type:'begin',cfg:cfg()})}
     if(L.inflight>3){L.dropped++;f.close()}
-    else if(frameMode!=='vf'){L.inflight++;let b=null;try{b=await pic(f,0)}catch(e){}f.close();if(b)worker.postMessage({type:'frame',frame:b,idx},xfer(b));else{L.inflight--;L.dropped++}}
-    else{L.inflight++;worker.postMessage({type:'frame',frame:f,idx},[f])}
+    else if(frameMode!=='vf'&&frameMode!=='raw'){L.inflight++;let b=null;try{b=await pic(f,0)}catch(e){}f.close();if(b)worker.postMessage({type:'frame',frame:b,idx},xfer(b));else{L.inflight--;L.dropped++}}
+    else{L.inflight++;worker.postMessage({type:'frame',frame:f,idx,raw:frameMode==='raw'},[f])}
     if(L.seen%20===0&&!L.blankSaid)status(`${L.note} · ball in ${L.found} of ${L.wn} frames · ${(L.wms/Math.max(1,L.wn)).toFixed(0)} ms each${L.dropped?' · '+L.dropped+' frames skipped':''}`);
     draw(L.ball&&L.last-L.ball.i<=3?L.ball:null);
   };
@@ -659,7 +707,7 @@ function onFrame(now,meta){
   if(idx>L.last){
     L.last=idx;L.seen++;
     if(L.inflight>3)L.dropped++;
-    else{L.inflight++;pic(vid,Math.round(t*1e6)).then(vf=>{if(!L.running){vf.close();return}worker.postMessage({type:'frame',frame:vf,idx},xfer(vf))},()=>{L.inflight--;L.dropped++})}
+    else{L.inflight++;pic(vid,Math.round(t*1e6)).then(vf=>{if(!L.running){vf.close();return}worker.postMessage({type:'frame',frame:vf,idx,raw:frameMode==='raw'},xfer(vf))},()=>{L.inflight--;L.dropped++})}
     if(L.seen%20===0&&!L.blankSaid)status(`${L.note} · ball in ${L.found} of ${L.wn} frames · ${(L.wms/Math.max(1,L.wn)).toFixed(0)} ms each${L.dropped?' · '+L.dropped+' frames skipped':''}`);
     draw(L.ball&&L.last-L.ball.i<=3?L.ball:null);
   }
