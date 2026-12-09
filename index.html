@@ -100,6 +100,7 @@ ol{padding-left:1.3em;margin:6px 0}li{margin:4px 0}
 <section class="card" aria-labelledby="h2">
   <h2 id="h2">Calibrate</h2>
   <div class="row">
+    <button id="autoTable" class="pri">Find table automatically</button>
     <button id="mCorners" class="on">Tap table corners</button>
     <button id="mBall">Tap the ball's colour</button>
     <button id="clear">Clear</button>
@@ -209,9 +210,24 @@ cv.addEventListener('click',e=>{
   if(tapMode==='ball'){const h=hueAt(x,y);if(h==null){$('calib').textContent='That spot is not a saturated colour. Tap the orange half of the ball.'}else{$('hue').value=Math.round(h);save();$('calib').textContent=`Ball hue set to ${Math.round(h)}°.`;setTap('corners');recalibrate()}return}
   if(corners.length>=4)return;corners.push([+x.toFixed(1),+y.toFixed(1)]);recalibrate();
 });
+// Find the table's corners automatically in an RGBA image.
+function findTable(img,silent){
+  if(!W||!img)return false;
+  const n=img.data.length,p=W.sl_alloc(n);new Uint8Array(W.memory.buffer,p,n).set(img.data);
+  const r=out(W.sl_find_table(p,img.width,img.height));W.sl_free(p,n);
+  if(r.found){corners=r.corners;recalibrate();if(calib&&calib.ok){$('calib').textContent='Table found automatically. '+$('calib').textContent+' Check the outline; if it is off, Clear and tap the corners.';return true}}
+  if(!silent){corners=[];recalibrate();$('calib').textContent='Could not find the table automatically. Make sure all of the table top is in view, or tap the four corners.'}
+  return false;
+}
+function snapshot(){
+  if(live&&live.kind==='camera'){const c=document.createElement('canvas');c.width=live.w;c.height=live.h;const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(vid,0,0,live.w,live.h);return g.getImageData(0,0,live.w,live.h)}
+  if(live)return live.snap||null;
+  return base;
+}
 function setTap(m){tapMode=m;$('mCorners').classList.toggle('on',m==='corners');$('mBall').classList.toggle('on',m==='ball');draw()}
 $('mCorners').onclick=()=>setTap('corners');$('mBall').onclick=()=>setTap('ball');
 $('clear').onclick=()=>{corners=[];recalibrate()};
+$('autoTable').onclick=()=>{const img=snapshot();if(!img){status('Start the camera or open a clip first.',true);return}findTable(img,false)};
 for(const id of ['hue','fov','marker'])$(id).onchange=()=>{save();recalibrate()};
 $('speak').onchange=save;
 
@@ -330,7 +346,7 @@ async function startLive(kind){
       const b=await (await fetch('sample60.mp4')).blob();
       const t=call(W.sl_mp4,await readMoov(b));if(t.error)throw new Error(t.error);
       dec={t,read:makeReader(b)};w=t.width;h=t.height;fps=t.fps;
-      corners=CORNERS.map(c=>c.slice());note=' · rendered test video';
+      corners=[];note=' · rendered test video';
     }
     live={kind,w,h,fps:Math.round(fps),running:true,t0:null,last:-1,ball:null,count:0,inflight:0,dropped:0,seen:0,found:0,wms:0,wn:0};
     flights=[];showRows();showBoard(null);$('truth').textContent=kind==='sample'?TRUTH:'';
@@ -339,7 +355,7 @@ async function startLive(kind){
     $('camStop').disabled=false;
     live.note=`${w}×${h} at ${live.fps} fps`+note+(live.fps<50?' · below 50 fps spin is less certain':'');
     status(live.note);
-    if(kind==='camera')vid.requestVideoFrameCallback(onFrame);
+    if(kind==='camera'){vid.requestVideoFrameCallback(onFrame);if(corners.length<4)setTimeout(()=>{if(live&&live.kind==='camera'&&corners.length<4&&findTable(snapshot(),true)&&worker)worker.postMessage({type:'begin',cfg:cfg()})},1000)}
     else playSample(live,dec);
   }catch(e){status(e.message||String(e),true);stopLive()}
 }
@@ -357,6 +373,7 @@ async function playSample(L,s){
     if(!L.running){f.close();return}
     L.seen++;L.last=idx;
     ctx.drawImage(f,0,0,L.w,L.h);
+    if(!L.snap){L.snap=ctx.getImageData(0,0,L.w,L.h);if(!findTable(L.snap,true)){corners=CORNERS.map(c=>c.slice());recalibrate()}worker.postMessage({type:'begin',cfg:cfg()})}
     if(L.inflight>3){L.dropped++;f.close()}else{L.inflight++;worker.postMessage({type:'frame',frame:f,idx},[f])}
     if(L.seen%20===0)status(`${L.note} · analysis ${(L.wms/Math.max(1,L.wn)).toFixed(1)} ms per frame${L.dropped?' · '+L.dropped+' frames skipped':''}`);
     draw(L.ball&&L.last-L.ball.i<=3?L.ball:null);
@@ -434,10 +451,10 @@ async function openClip(file,sample){
     clip={file,track:t,rank,read:makeReader(file)};
     setStage(t.width,t.height);vid.hidden=true;
     base=await firstFrame();
-    corners=sample?CORNERS.map(c=>c.slice()):[];
+    corners=[];
     $('info').textContent=`${file.name||'Clip'} · ${t.width}×${t.height} · ${t.samples.length} frames at ${t.fps.toFixed(t.fps%1?1:0)} fps (${(t.samples.length/t.fps).toFixed(1)} s of capture) · ${t.codec.startsWith('hv')?'HEVC':'H.264'}`+(t.fps<=61?' · if this was Slo-mo, set the frame rate to 240':'');
     $('go').disabled=false;status('Ready. Calibrate, then analyse.');
-    recalibrate();
+    recalibrate();if(!findTable(base,true)&&sample){corners=CORNERS.map(c=>c.slice());recalibrate()}
   }catch(e){status(e.message,true);clip=null;$('go').disabled=true}
 }
 async function firstFrame(){
