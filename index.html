@@ -437,7 +437,7 @@ function crop(vf,cx,cy,half,idx){
   return run(vf,x0,y0,w,h,w,h,1,idx);
 }
 function frame(vf,idx){
-  const t0=performance.now();let r=null,fl=[];S.blank=false;
+  const t0=performance.now();let r=null,fl=[];S.blank=false;S.cand=0;
   const tr=S.tr;
   if(tr&&idx-tr.i<=4){
     let px=tr.x,py=tr.y,sp=0;const pv=S.pv;
@@ -449,12 +449,12 @@ function frame(vf,idx){
     // Search a third-size frame, every other frame while nothing is tracked.
     const sc=S.w>960?3:2;
     const c=(S.tr||idx%2===0)?run(vf,0,0,S.w,S.h,Math.round(S.w/sc),Math.round(S.h/sc),sc,idx):{found:false};
-    if(c.found){r=crop(vf,c.x,c.y,c.r*3+20,idx);if(r)fl=fl.concat(r.flights||[])}
+    if(c.found){S.cand++;r=crop(vf,c.x,c.y,c.r*3+20,idx);if(r)fl=fl.concat(r.flights||[])}
   }
   if(r&&r.found){S.pv=S.tr&&S.tr.i<idx?S.tr:S.pv;S.tr={x:r.x,y:r.y,r:r.r,i:idx}}
   else{fl=fl.concat(out(W.sl_live_tick(idx)).flights||[]);if(S.tr&&idx-S.tr.i>4){S.tr=null;S.pv=null}}
   vf.close();
-  postMessage({type:'det',idx,blank:S.blank,found:!!(r&&r.found),x:r&&r.x,y:r&&r.y,r:r&&r.r,flights:fl,ms:performance.now()-t0});
+  postMessage({type:'det',idx,blank:S.blank,cand:S.cand,found:!!(r&&r.found),x:r&&r.x,y:r&&r.y,r:r&&r.r,flights:fl,ms:performance.now()-t0});
 }
 onmessage=async e=>{
   const m=e.data;if(m.frame)m.frame=pixSrc(m.frame);
@@ -464,7 +464,7 @@ onmessage=async e=>{
     else if(m.type==='frame'){frame(m.frame,m.idx)}
     else if(m.type==='probe'){
       // Can this browser draw the kind of picture sent here? (Answers with one pixel.)
-      const f=m.frame,pw=m.w||4,ph=m.h||4;oc.width=pw;oc.height=ph;g.clearRect(0,0,pw,ph);g.drawImage(f,0,0,pw,ph);f.close();
+      const f=m.frame,pw=m.w||4,ph=m.h||4;oc.width=pw;oc.height=ph;g.clearRect(0,0,pw,ph);if(m.rect)g.drawImage(f,...m.rect,0,0,pw,ph);else g.drawImage(f,0,0,pw,ph);f.close();
       const d=g.getImageData(0,0,pw,ph).data;postMessage({type:'probe',px:[...d.subarray(4*(pw+1),4*(pw+2))],all:pw>4?[...d]:null});
     }
     else if(m.type==="flush"){postMessage({type:"flush",flights:out(W.sl_live_flush()).flights||[]})}
@@ -532,18 +532,23 @@ function frameTrouble(L,why){
 // sending pictures until they match.
 let probeWait=null;
 async function checkPictures(L,src){
-  const W2=32,H2=18,c=document.createElement('canvas');c.width=W2;c.height=H2;
-  const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(src,0,0,W2,H2);const a=x.getImageData(0,0,W2,H2).data;
+  // The whole frame shrunk, and two windows cut out at full size (as when confirming a ball).
+  const w=src.displayWidth||src.videoWidth||src.width,h=src.displayHeight||src.videoHeight||src.height;
+  const tests=[{pw:32,ph:18},{pw:64,ph:36,rect:[Math.round(w*0.2),Math.round(h*0.55),64,36]},{pw:64,ph:36,rect:[Math.round(w*0.6),Math.round(h*0.3),64,36]}];
+  for(const t of tests){const c=document.createElement('canvas');c.width=t.pw;c.height=t.ph;const x=c.getContext('2d',{willReadFrequently:true});if(t.rect)x.drawImage(src,...t.rect,0,0,t.pw,t.ph);else x.drawImage(src,0,0,t.pw,t.ph);t.a=x.getImageData(0,0,t.pw,t.ph).data}
+  const ask=(f,t)=>new Promise(res=>{const tm=setTimeout(()=>{probeWait=null;res(null)},3000);probeWait=m=>{clearTimeout(tm);probeWait=null;res(m)};worker.postMessage({type:'probe',frame:f,w:t.pw,h:t.ph,rect:t.rect},xfer(f))});
   const diffs=[];
   for(let k=Math.max(0,MODES.indexOf(frameMode));k<MODES.length;k++){
-    frameMode=MODES[k];let r=null;
-    try{const f=await pic(src,0);r=await new Promise(res=>{const t=setTimeout(()=>{probeWait=null;res(null)},3000);probeWait=m=>{clearTimeout(t);probeWait=null;res(m)};worker.postMessage({type:'probe',frame:f,w:W2,h:H2},xfer(f))})}catch(e){}
-    let d=255;
-    if(r&&r.all){let s=0,n=0;for(let i=0;i<a.length;i+=4)for(let j=0;j<3;j++){s+=Math.abs(a[i+j]-r.all[i+j]);n++}d=s/n}
-    diffs.push(MODE_NAME[frameMode]+' '+d.toFixed(0));
-    if(d<12)break;
+    frameMode=MODES[k];const ds=[];
+    for(const t of tests){
+      let r=null;try{r=await ask(await pic(src,0),t)}catch(e){}
+      let d=255;if(r&&r.all){let s=0,n=0;for(let i=0;i<t.a.length;i+=4)for(let j=0;j<3;j++){s+=Math.abs(t.a[i+j]-r.all[i+j]);n++}d=s/n}
+      ds.push(d.toFixed(0));
+    }
+    diffs.push(MODE_NAME[frameMode]+' '+ds.join('/'));
+    if(Math.max(...ds.map(Number))<12)break;
   }
-  L.picNote='pictures: '+MODE_NAME[frameMode]+(diffs.length>1?' (differences '+diffs.join(', ')+')':'');
+  L.picNote='pictures: '+MODE_NAME[frameMode]+' (differences '+diffs.join(', ')+')';
   L.note+=' · '+L.picNote;
 }
 async function getWorker(){
@@ -609,7 +614,7 @@ function onWorker(e){
   if(m.type==="flush"){(m.flights||[]).forEach(addFlight);return}
   if(m.type!=='det'||!L)return;
   L.inflight--;L.wms+=m.ms;L.wn++;
-  if(m.blank){L.blank=(L.blank||0)+1;if(L.blank>=3){L.blank=0;frameTrouble(L,'ball finder')}}else L.blank=0;if(m.found){L.found++;L.ball={x:m.x,y:m.y,r:m.r,i:m.idx}}
+  if(m.cand)L.cand=(L.cand||0)+1;if(m.blank){L.blank=(L.blank||0)+1;if(L.blank>=3){L.blank=0;frameTrouble(L,'ball finder')}}else L.blank=0;if(m.found){L.found++;L.ball={x:m.x,y:m.y,r:m.r,i:m.idx}}
   (m.flights||[]).forEach(addFlight);
 }
 async function startLive(kind){
@@ -687,7 +692,7 @@ function stopLive(){
   if(worker)worker.postMessage({type:'flush'});
   if(vid.srcObject){vid.srcObject.getTracks().forEach(t=>t.stop());vid.srcObject=null}
   vid.pause();live=null;$('camStop').disabled=true;$('liveDot').hidden=true;
-  if(!L.blankSaid)status(`Stopped · ${flights.length} flight${flights.length===1?'':'s'} measured · ball found in ${L.found} of ${L.wn} frames${L.picNote?' · '+L.picNote:''}.`);
+  if(!L.blankSaid)status(`Stopped · ${flights.length} flight${flights.length===1?'':'s'} measured · ball found in ${L.found} of ${L.wn} frames (search hits ${L.cand||0})${L.picNote?' · '+L.picNote:''}.`);
   if(mode==='live'){base=null;draw()}
 }
 function onFrame(now,meta){
