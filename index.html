@@ -64,7 +64,7 @@ main{flex:1;min-height:0;display:grid;grid-template-rows:minmax(0,1fr) auto;gap:
 .msg{display:flex;flex-direction:column;gap:2px;flex:1 1 auto;min-height:0;overflow:hidden}
 .board,.ctl{flex:none}
 .msg p{margin:0;font-size:13px;color:var(--mut);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.msg p#status{-webkit-line-clamp:1}.msg p{flex:none}
+.msg p#status{-webkit-line-clamp:1}.msg p#status{cursor:pointer}.msg p{flex:none}
 .ctl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
 .ctl .sub{display:contents}
 .ctl button,.ctl .btn{padding:0 8px;overflow:hidden;text-overflow:ellipsis}
@@ -203,6 +203,8 @@ const f1=x=>(+x).toFixed(1);
 const save=()=>{try{localStorage.setItem('spinlab',JSON.stringify({ball:$('ballKind').value,hue:+$('hue').value,fov:+$('fov').value,marker:$('marker').value,speak:$('speak').checked}))}catch(e){}};
 try{const s=JSON.parse(localStorage.getItem('spinlab')||'{}');if(s.hue!=null)$('hue').value=s.hue;if(s.fov)$('fov').value=s.fov;if(s.marker)$('marker').value=s.marker;if(s.ball)$('ballKind').value=s.ball;$('speak').checked=!!s.speak}catch(e){}
 function status(msg,err){const s=$('status');s.textContent='';if(err){const b=document.createElement('span');b.className='err';b.textContent=msg;s.append(b)}else s.textContent=msg}
+// The status line is cut to one line on a phone: a tap shows all of it (and the table line).
+$('status').addEventListener('click',()=>{const t=$('status').textContent,c=$('calib').textContent;if(t)alert(t+(c?'\n\n'+c:''))});
 
 async function loadWasm(){
   if(W)return W;
