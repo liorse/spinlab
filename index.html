@@ -29,7 +29,7 @@ header h1{font:700 26px/1 "Barlow Condensed",sans-serif;margin:0 auto 0 0;white-
 .seg{display:flex;background:rgba(255,255,255,.16);border-radius:11px;padding:3px;gap:2px}
 .seg button{min-height:34px;border:0;background:transparent;color:#fff;padding:0 12px;font-size:14px;border-radius:8px}
 .seg button.on{background:#fff;color:var(--blue)}
-button,.btn,select,input[type=number]{font:600 15px Inter,system-ui,sans-serif;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:0 12px}
+button,.btn,select,input[type=number],input[type=password]{font:600 15px Inter,system-ui,sans-serif;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:0 12px}
 button,.btn{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
 .ib{min-height:40px;width:40px;padding:0;background:transparent;border-color:rgba(255,255,255,.45);color:#fff;position:relative;flex:none}
 .ib svg{width:22px;height:22px}
@@ -85,6 +85,7 @@ dialog::backdrop{background:rgba(0,10,25,.55)}
 .form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .form label{display:grid;gap:4px;font-size:13px;color:var(--mut)}
 .form label select,.form label input{width:100%}
+label.ai{display:grid;gap:4px;font-size:13px;color:var(--mut)}label.ai input{width:100%}
 .check{display:flex!important;align-items:center;gap:8px;font-size:15px!important;color:var(--ink)!important;min-height:44px}
 .check input{width:22px;height:22px}
 [hidden]{display:none!important}
@@ -166,6 +167,8 @@ dialog::backdrop{background:rgba(0,10,25,.55)}
       <button id="mBall">Tap the ball's colour</button>
       <button id="clear">Clear table outline</button>
     </div>
+    <label class="ai">AI table finder key <input type="password" id="aiKey" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Anthropic API key (sk-ant-…)"></label>
+    <p class="mut">With a key, <i>Find table</i> sends one picture to Anthropic, whose AI (Claude) marks the table; SpinLab then fits the outline to its edges. It takes a few seconds and costs about 1–5 cents a press, billed to your Anthropic account. The key is kept only on this phone (clear the box to remove it). Video is never sent.</p>
     <label class="check"><input type="checkbox" id="speak"> Speak each result</label>
     <button id="savePic">Save the picture (to send if the table is not found)</button>
     <p class="mut" id="info"></p>
@@ -177,7 +180,7 @@ dialog::backdrop{background:rgba(0,10,25,.55)}
   <div class="db">
     <p><b>Filming:</b> put the phone on a stand, landscape, with the whole table in view, and use bright light (the shorter the shutter, the sharper the ball). Use a two-tone ball: one half orange, one half white. For Slo-mo, record in the Camera app's Slo-mo mode at 240 fps.</p>
     <ol>
-      <li><b>Table:</b> SpinLab makes many candidate outlines from the table colour and the straight edges in the picture, and keeps the one that is filled with table colour, has the white border line on every side, has the net across its middle and fits a 2.74 × 1.525 m table seen through a real camera. That gives the camera's position and angle. If the outline is wrong (or there are two tables), tap the table top; as a last resort use <i>Tap corners</i>.</li>
+      <li><b>Table:</b> SpinLab makes many candidate outlines from the table colour and the straight edges in the picture, and keeps the one that is filled with table colour, has the white border line on every side, has the net across its middle and fits a 2.74 × 1.525 m table seen through a real camera. That gives the camera's position and angle. If the outline is wrong (or there are two tables), tap the table top; as a last resort use <i>Tap corners</i>. With an AI key in Setup, <i>Find table</i> first asks Claude where the table is, and then fits that rough outline to the edges in the picture.</li>
       <li><b>Ball:</b> each frame is searched for the orange ball; while it flies only a small window around it is read, so the phone keeps up with the camera. Its size gives its distance.</li>
       <li><b>Live (60 fps):</b> the ball turns several times between frames, so a flight model (gravity, drag and the Magnus force of the spin) is fitted to its 3D path: the bend gives topspin and sidespin. A sharp white half then pins the exact rate and adds corkscrew. The ± figure is the uncertainty.</li>
       <li><b>Slo-mo (240 fps):</b> the white half is followed frame by frame, giving the spin axis and rate directly.</li>
@@ -283,7 +286,7 @@ $('mCorners').onclick=()=>{corners=[];setTap('corners');recalibrate()};$('mBall'
 for(const [b,d] of [['openFlights','dFlights'],['openSetup','dSetup'],['openHelp','dHelp']])$(b).onclick=()=>$(d).showModal();
 for(const d of document.querySelectorAll('dialog'))d.addEventListener('click',e=>{if(e.target===d)d.close()});
 $('clear').onclick=()=>{corners=[];setTap('table');recalibrate();$('dSetup').close()};
-$('autoTable').onclick=()=>{const img=snapshot();if(!img){status('Start the camera or open a clip first.',true);return}findTable(img,false)};
+$('autoTable').onclick=()=>{const img=snapshot();if(!img){status('Start the camera or open a clip first.',true);return}if(aiKey()&&W)aiFindTable(img);else findTable(img,false)};
 // Save the current picture (to send when the table isn't found).
 $('savePic').onclick=async()=>{
   const img=snapshot();if(!img){status('Start the camera or open a clip first.',true);return}
@@ -294,6 +297,67 @@ $('savePic').onclick=async()=>{
 };
 for(const id of ['hue','fov','marker'])$(id).onchange=()=>{save();recalibrate()};
 $('speak').onchange=save;
+
+// ---------- AI table finder (Claude, with the user's own Anthropic API key) ----------
+const AI_KEY='spinlab-ai-key';
+const aiKey=()=>{try{return localStorage.getItem(AI_KEY)||''}catch(e){return ''}};
+function aiShow(){const k=aiKey();$('aiKey').value=k;$('autoTable').textContent=k?'Find table (AI)':'Find table'}
+$('aiKey').onchange=()=>{const k=$('aiKey').value.trim();try{k?localStorage.setItem(AI_KEY,k):localStorage.removeItem(AI_KEY)}catch(e){}aiShow()};
+aiShow();
+const AI_SCHEMA={type:'object',additionalProperties:false,required:['found','corners','note'],properties:{
+  found:{type:'boolean'},
+  corners:{type:'array',items:{type:'object',additionalProperties:false,required:['x','y'],properties:{x:{type:'number'},y:{type:'number'}}}},
+  note:{type:'string'}}};
+// Ask Claude for the rough corners (pixels of `img`); throws an Error with a message to show.
+async function aiCorners(img){
+  const sc=Math.min(1,1600/Math.max(img.width,img.height));
+  const full=document.createElement('canvas');full.width=img.width;full.height=img.height;full.getContext('2d').putImageData(img,0,0);
+  const c=document.createElement('canvas');c.width=Math.round(img.width*sc);c.height=Math.round(img.height*sc);
+  c.getContext('2d').drawImage(full,0,0,c.width,c.height);
+  const data=c.toDataURL('image/jpeg',0.9).split(',')[1];
+  const prompt=`This ${c.width} × ${c.height} pixel picture is from a phone camera filming table tennis. Find the table tennis table (if there are several, the one most in view). Give the pixel coordinates (x to the right, y down, origin at the top-left corner of the picture) of the four corners of its playing surface: the outer corners of the top, including the white border line. Not the legs, the net or the net posts. If a corner is just outside the picture, estimate where it is (coordinates may then be outside the picture). If there is no table tennis table, set found to false and give no corners. In note, say in a few words where the table is.`;
+  const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),90000);
+  let res;
+  try{
+    res=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',signal:ctl.signal,headers:{
+      'content-type':'application/json','x-api-key':aiKey(),'anthropic-version':'2026-10-21',
+      'anthropic-beta':'server-side-fallback-2026-07-01','anthropic-dangerous-direct-browser-access':'true'},
+      body:JSON.stringify({model:'claude-opus-5-5',max_tokens:16000,fallbacks:'default',
+        output_config:{effort:'medium',format:{type:'json_schema',schema:AI_SCHEMA}},
+        messages:[{role:'user',content:[{type:'image',source:{type:'base64',media_type:'image/jpeg',data}},{type:'text',text:prompt}]}]})});
+  }catch(e){throw new Error(e.name==='AbortError'?'The AI took too long to answer.':'Could not reach the AI (no internet?).')}
+  finally{clearTimeout(timer)}
+  let body=null;try{body=await res.json()}catch(e){}
+  if(!res.ok){
+    const m=body&&body.error&&body.error.message?body.error.message:'';
+    if(res.status===401)throw new Error('The AI key was not accepted. Check it in Setup.');
+    if(res.status===429||res.status===529)throw new Error('The AI is busy. Try again in a minute.');
+    throw new Error('AI error '+res.status+(m?': '+m:''));
+  }
+  if(body.stop_reason==='refusal')throw new Error('The AI declined this picture.');
+  const txt=(body.content||[]).filter(b=>b.type==='text').map(b=>b.text).join('');
+  let r;try{r=JSON.parse(txt)}catch(e){throw new Error('The AI answer could not be read.')}
+  if(!r.found||!Array.isArray(r.corners)||r.corners.length!==4)return null;
+  return r.corners.map(p=>[(p.x+0.5)/sc-0.5,(p.y+0.5)/sc-0.5]);
+}
+async function aiFindTable(img){
+  const b=$('autoTable');b.disabled=true;busy=true;
+  status('Asking the AI where the table is…');
+  try{
+    const rough=await aiCorners(img);
+    if(!rough){status('');$('calib').textContent='The AI sees no table in this picture. Tap the table top, or use Tap corners.';return}
+    const n=img.data.length,p=W.sl_alloc(n);new Uint8Array(W.memory.buffer,p,n).set(img.data);
+    const r=out(W.sl_find_table_guided(p,img.width,img.height,...rough.flat()));W.sl_free(p,n);
+    const old=corners;
+    for(const cand of [r.found?r.corners:null,rough.map(c=>[+c[0].toFixed(1),+c[1].toFixed(1)])]){
+      if(!cand)continue;corners=cand;recalibrate();
+      if(calib&&calib.ok){status('');setTap('table');$('calib').textContent=$('calib').textContent.replace('Table set','Table found by AI')+' Outline wrong? Tap the table top.';return}
+    }
+    corners=old;recalibrate();status('');$('calib').textContent='The AI outline does not fit a table. Tap the table top, or use Tap corners.';
+  }catch(e){
+    status(e.message+' Trying without AI.',true);findTable(img,false);
+  }finally{b.disabled=false;busy=false}
+}
 
 // ---------- results ----------
 function spinTxt(f){return f.has_spin?f1(f.spin_rps)+(f.spin_from_curve&&f.spin_sigma_rps!=null&&f.spin_sigma_rps>1.05?' ±'+f1(f.spin_sigma_rps):''):'–'}
