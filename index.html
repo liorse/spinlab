@@ -474,7 +474,9 @@ onmessage=async e=>{
     else if(m.type==='frame'){frame(m.frame,m.idx)}
     else if(m.type==='probe'){
       // Can this browser draw the kind of picture sent here? (Answers with one pixel.)
-      const f=m.frame,pw=m.w||4,ph=m.h||4;oc.width=pw;oc.height=ph;g.clearRect(0,0,pw,ph);if(m.rect)g.drawImage(f,...m.rect,0,0,pw,ph);else g.drawImage(f,0,0,pw,ph);f.close();
+      const f=m.frame,pw=m.w||4,ph=m.h||4;oc.width=pw;oc.height=ph;g.clearRect(0,0,pw,ph);if(m.rect){// As frame() does: copy the whole frame, then cut the window from the copy.
+        const fw=f.displayWidth??f.width,fh=f.displayHeight??f.height,cc=new OffscreenCanvas(fw,fh);cc.getContext('2d').drawImage(f,0,0,fw,fh);g.drawImage(cc,...m.rect,0,0,pw,ph)}
+      else g.drawImage(f,0,0,pw,ph);f.close();
       const d=g.getImageData(0,0,pw,ph).data;postMessage({type:'probe',px:[...d.subarray(4*(pw+1),4*(pw+2))],all:pw>4?[...d]:null});
     }
     else if(m.type==="flush"){postMessage({type:"flush",flights:out(W.sl_live_flush()).flights||[]})}
@@ -708,7 +710,12 @@ function stopLive(){
 }
 function onFrame(now,meta){
   const L=live;if(!L||!L.running)return;
-  const t=meta.mediaTime;if(L.t0==null)L.t0=t;
+  // Frames are numbered by the video's clock. Safari keeps it still for a camera stream, so
+  // then the capture time (or the time the frame is shown) is used instead.
+  if(!L.clock&&L.prevMT!=null&&meta.mediaTime===L.prevMT){L.clock=true;L.t0=null}
+  L.prevMT=meta.mediaTime;
+  const t=L.clock?(meta.captureTime??meta.expectedDisplayTime??now)/1000:meta.mediaTime;
+  if(L.t0==null)L.t0=t-(L.last+1)/L.fps;
   const idx=Math.round((t-L.t0)*L.fps);
   if(idx>L.last){
     L.last=idx;L.seen++;
