@@ -2,9 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="SpinLab">
+<meta name="theme-color" content="#0f4c81">
 <title>SpinLab for iPhone</title>
-<meta name="claude:search" content="A phone web app that measures table-tennis ball spin (rps) and speed (m/s) live from the camera, or from a slow-motion clip. You tap the four table corners, and each flight's topspin, sidespin, corkscrew and speed appear as the ball flies. Table-blue screen with an orange ball, like a courtside scoreboard.">
+<meta name="claude:search" content="A phone web app that measures table-tennis ball spin (rps) and speed (m/s) live from the camera, or from a slow-motion clip. It finds the table by itself, and each flight's topspin, sidespin, corkscrew and speed appear as the ball flies. Full-screen app layout: camera picture, scoreboard and buttons on one screen. Table-blue screen with an orange ball, like a courtside scoreboard.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -12,131 +17,173 @@
    IDEA: the table itself, a blue court with white lines, and a scoreboard of results.
    PICTURE: the live camera (or the clip's frame) with the calibrated table and ball track drawn over it.
    COLOUR and TYPE: table blue ground, white lines, ball orange accent; Barlow Condensed figures, Inter text.
-   LAYOUT: one column on a phone: camera, live readout, calibration, then the flight list. */
+   LAYOUT: one screen, never scrolls, like a camera app. Top bar; the picture takes the free space;
+   scoreboard and buttons beside it in landscape, under it in portrait. Flight list, setup and help are sheets. */
 :root{color-scheme:light dark;--bg:light-dark(#f3f6fa,#08182a);--panel:light-dark(#ffffff,#0f2440);--ink:light-dark(#0b1b2e,#eef3f9);--mut:light-dark(#4f6377,#9db0c6);--blue:#0f4c81;--line:light-dark(#d5dee8,#21406a);--ball:#ff7a1a;--good:#1f9d61;--fair:#c98a00;--poor:#c8432f}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
-header{background:var(--blue);color:#fff;padding:16px max(5vw,16px) 14px;border-bottom:3px solid #fff;display:flex;flex-wrap:wrap;gap:10px 20px;align-items:end;justify-content:space-between}
-header h1{font:700 34px/1.05 "Barlow Condensed",sans-serif;margin:0}
-header p{margin:2px 0 0;color:#cfe0f2;font-size:15px;max-width:52ch}
-.tabs{display:flex;gap:6px}.tabs button{background:transparent;color:#fff;border-color:rgba(255,255,255,.5)}.tabs button.on{background:#fff;color:var(--blue);border-color:#fff}
-main{max-width:1000px;margin:0 auto;padding:16px max(4vw,12px) 40px;display:grid;gap:16px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
-.card h2{font:700 22px/1.1 "Barlow Condensed",sans-serif;margin:0 0 10px}
-.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-button,.btn,select,input[type=number]{font:600 16px Inter,system-ui,sans-serif;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:0 14px}
-button,.btn{cursor:pointer;display:inline-flex;align-items:center}
+html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
+body{background:var(--bg);color:var(--ink);font:15px/1.4 Inter,system-ui,sans-serif;display:flex;flex-direction:column;height:100dvh;padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+header{flex:none;display:flex;align-items:center;gap:8px;padding:calc(6px + env(safe-area-inset-top)) 10px 6px;margin:0 calc(-1*env(safe-area-inset-right)) 0 calc(-1*env(safe-area-inset-left));padding-inline:calc(10px + env(safe-area-inset-left)) calc(10px + env(safe-area-inset-right));background:var(--blue);color:#fff;border-bottom:2px solid #fff}
+header h1{font:700 26px/1 "Barlow Condensed",sans-serif;margin:0 auto 0 0;white-space:nowrap}
+.seg{display:flex;background:rgba(255,255,255,.16);border-radius:11px;padding:3px;gap:2px}
+.seg button{min-height:34px;border:0;background:transparent;color:#fff;padding:0 12px;font-size:14px;border-radius:8px}
+.seg button.on{background:#fff;color:var(--blue)}
+button,.btn,select,input[type=number]{font:600 15px Inter,system-ui,sans-serif;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:0 12px}
+button,.btn{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+.ib{min-height:40px;width:40px;padding:0;background:transparent;border-color:rgba(255,255,255,.45);color:#fff;position:relative;flex:none}
+.ib svg{width:22px;height:22px}
+.badge{position:absolute;top:-6px;right:-6px;background:var(--ball);color:#1a0d00;border-radius:9px;font:700 11px/18px Inter,sans-serif;min-width:18px;padding:0 4px}
 .pri{background:var(--ball);border-color:var(--ball);color:#1a0d00}
 button.on{background:var(--blue);border-color:var(--blue);color:#fff}
 button:disabled{opacity:.45;cursor:default}
 :focus-visible{outline:3px solid var(--ball);outline-offset:2px}
-input[type=number]{width:6.5em}
+input[type=number]{width:6em}
 input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
 .mut{color:var(--mut);font-size:14px}
-.stage{position:relative;background:var(--blue);border-radius:12px;overflow:hidden;aspect-ratio:16/9}
-.stage canvas,.stage svg,.stage video{position:absolute;inset:0;width:100%;height:100%;touch-action:manipulation;object-fit:fill}
-.hint{position:absolute;left:10px;top:10px;background:rgba(0,0,0,.65);color:#fff;border-radius:8px;padding:4px 10px;font-size:14px;pointer-events:none}
-.live-dot{position:absolute;right:10px;top:10px;background:rgba(0,0,0,.65);color:#fff;border-radius:8px;padding:4px 10px;font:600 14px Inter;pointer-events:none}
-.live-dot::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:#ff3b30;margin-right:6px}
-.bar{height:10px;border-radius:5px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;width:0;background:var(--ball);transition:width .2s}
-.board{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.tile{border-radius:12px;padding:12px;background:var(--bg);border:1px solid var(--line)}
-.tile b{display:block;font:700 clamp(34px,9vw,56px)/1 "Barlow Condensed",sans-serif;white-space:nowrap}
-.tile span{font-size:14px;color:var(--mut)}
+main{flex:1;min-height:0;display:grid;grid-template-rows:minmax(0,1fr) auto;gap:8px;padding:8px}
+#wrap{position:relative;min-height:0;min-width:0;display:grid;place-items:center}
+#stage{position:relative;background:var(--blue);border-radius:12px;overflow:hidden;width:100%;height:100%}
+#stage canvas,#stage svg,#stage video{position:absolute;inset:0;width:100%;height:100%;touch-action:manipulation;object-fit:fill}
+.hint{position:absolute;left:8px;top:8px;background:rgba(0,0,0,.65);color:#fff;border-radius:8px;padding:3px 10px;font-size:14px;pointer-events:none}
+.live-dot{position:absolute;right:8px;top:8px;background:rgba(0,0,0,.65);color:#fff;border-radius:8px;padding:3px 10px;font:600 13px Inter,sans-serif;pointer-events:none}
+.live-dot::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#ff3b30;margin-right:6px}
+#clipGo{position:absolute;left:0;right:0;bottom:0}
+.bar{height:6px;background:rgba(0,0,0,.35);overflow:hidden}.bar i{display:block;height:100%;width:0;background:var(--ball);transition:width .2s}
+.panel{display:flex;flex-direction:column;gap:8px;min-height:0;overflow:hidden}
+.board{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.tile{border-radius:10px;padding:5px 10px;background:var(--panel);border:1px solid var(--line);overflow:hidden}
+.tile b{display:block;font:700 clamp(26px,7vmin,52px)/1.05 "Barlow Condensed",sans-serif;white-space:nowrap}
+.tile b small{font-size:.45em}
+.tile span{display:block;font-size:12px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tile.big{background:var(--blue);color:#fff;border-color:var(--blue)}.tile.big span{color:#cfe0f2}.tile.big b{color:var(--ball)}
-.three{grid-column:span 2;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.three b{font-size:clamp(26px,6vw,36px)}
+.three{grid-column:span 2;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.three b{font-size:clamp(20px,4.6vmin,32px)}
 .wide2{grid-column:span 2}
+.fitline{grid-column:span 2;font-size:12px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 2px}
+.board>p{margin:0}
+.msg{display:flex;flex-direction:column;gap:2px;flex:1 1 auto;min-height:0;overflow:hidden}
+.board,.ctl{flex:none}
+.msg p{margin:0;font-size:13px;color:var(--mut);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.msg p#status{-webkit-line-clamp:1}.msg p{flex:none}
+.ctl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.ctl .sub{display:contents}
+.ctl button,.ctl .btn{padding:0 8px;overflow:hidden;text-overflow:ellipsis}
+.ctl .full{grid-column:span 2}
+#camStop:disabled{display:none}#camStop:not(:disabled)+#camStart{display:none}
 table{width:100%;border-collapse:collapse;font-size:15px}th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left}
 td.n,th.n{text-align:right;white-space:nowrap}tbody tr{cursor:pointer}tbody tr.sel{background:color-mix(in srgb,var(--ball) 18%,transparent)}
 .q-Good{color:var(--good);font-weight:600}.q-Fair{color:var(--fair);font-weight:600}.q-Poor{color:var(--poor);font-weight:600}
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:baseline}
 .err{color:var(--poor);font-weight:600}
-details summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
-ol{padding-left:1.3em;margin:6px 0}li{margin:4px 0}
+dialog{border:0;padding:0;border-radius:16px;background:var(--panel);color:var(--ink);width:min(560px,calc(100vw - 24px));max-height:calc(100dvh - 24px);flex-direction:column;-webkit-user-select:text;user-select:text}
+dialog[open]{display:flex}
+dialog::backdrop{background:rgba(0,10,25,.55)}
+.dh{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 8px 8px 16px;border-bottom:1px solid var(--line)}
+.dh h2{font:700 22px/1.1 "Barlow Condensed",sans-serif;margin:0}
+.db{padding:12px 16px 16px;overflow:auto;display:grid;gap:10px;align-content:start}
+.db p,.db ol{margin:0}ol{padding-left:1.3em}li{margin:4px 0}
+.form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.form label{display:grid;gap:4px;font-size:13px;color:var(--mut)}
+.form label select,.form label input{width:100%}
+.check{display:flex!important;align-items:center;gap:8px;font-size:15px!important;color:var(--ink)!important;min-height:44px}
+.check input{width:22px;height:22px}
 [hidden]{display:none!important}
-@media(min-width:820px){main{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)}.wide{grid-column:1/-1}}
-@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut)}.stack td:empty{display:none}}
+/* Landscape (phone on a stand): picture on the left, scoreboard and buttons on the right. */
+@media (orientation:landscape) and (min-width:560px){
+  main{grid-template-columns:minmax(0,1fr) clamp(250px,33vw,380px);grid-template-rows:minmax(0,1fr)}
+  .panel{justify-content:space-between}
+}
+@media (max-height:460px){
+  header{padding-top:calc(4px + env(safe-area-inset-top));padding-bottom:4px}header h1{font-size:22px}
+  .ib{min-height:36px;width:36px}.seg button{min-height:30px}
+  main{gap:6px;padding:6px}.panel{gap:6px}
+  .ctl button,.ctl .btn{min-height:40px;font-size:14px}
+  .tile{padding:3px 8px}.tile span{font-size:11px}.msg p{-webkit-line-clamp:1;font-size:12px}
+}
+@media (max-width:380px){header h1{font-size:22px}.seg button{padding:0 9px}}
+@media(max-width:600px){table{font-size:14px}th,td{padding:6px 4px}}
 @media(prefers-reduced-motion:reduce){.bar i{transition:none}}
 </style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
 <body>
 <header>
-  <div><h1>SpinLab</h1><p>Table-tennis spin (rps) and speed (m/s), measured on the phone. Film from any angle.</p></div>
-  <div class="tabs" role="tablist"><button id="tLive" class="on" role="tab">Live camera</button><button id="tClip" role="tab">Slow-motion clip</button></div>
+  <h1>SpinLab</h1>
+  <div class="seg" role="tablist"><button id="tLive" class="on" role="tab">Live</button><button id="tClip" role="tab">Slo-mo</button></div>
+  <button class="ib" id="openFlights" aria-label="Flight list"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1.2" fill="currentColor"/><circle cx="3.5" cy="12" r="1.2" fill="currentColor"/><circle cx="3.5" cy="18" r="1.2" fill="currentColor"/></svg><span class="badge" id="count" hidden>0</span></button>
+  <button class="ib" id="openSetup" aria-label="Setup"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg></button>
+  <button class="ib" id="openHelp" aria-label="How it works"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9.5"/><path d="M9.3 9.3a2.8 2.8 0 1 1 3.9 2.6c-.8.4-1.2 1-1.2 1.9v.5"/><circle cx="12" cy="17.3" r=".6" fill="currentColor"/></svg></button>
 </header>
 <main>
-<section class="card wide" aria-label="Camera">
-  <div class="stage" id="stage">
+<div id="wrap">
+  <div id="stage" aria-label="Camera picture">
     <svg id="empty" viewBox="0 0 320 180" aria-hidden="true"><rect width="320" height="180" fill="#0f4c81"/><polygon points="60,150 260,150 220,70 100,70" fill="#14639f" stroke="#fff" stroke-width="2.5"/><line x1="160" y1="150" x2="160" y2="70" stroke="#fff" stroke-width="1"/><polygon points="76,112 244,112 244,100 76,100" fill="rgba(255,255,255,.25)" stroke="#fff" stroke-width="1.5"/><path d="M95 140 Q150 40 215 92" fill="none" stroke="#ffd2ad" stroke-width="2" stroke-dasharray="3 5"/><circle cx="215" cy="92" r="7" fill="#ff7a1a"/><path d="M208 92 a7 7 0 0 0 14 0z" fill="#fff"/></svg>
     <video id="vid" playsinline muted hidden></video>
     <canvas id="view" hidden></canvas>
     <div class="hint" id="hint" hidden></div>
     <div class="live-dot" id="liveDot" hidden>LIVE</div>
+    <div id="clipGo" hidden><div class="bar"><i id="prog"></i></div></div>
   </div>
-  <div id="liveCtl">
-    <div class="row" style="margin-top:12px">
-      <button class="pri" id="camStart">Start camera</button>
-      <button id="camSample">Run the 60 fps sample as a camera</button>
+</div>
+<section class="panel" aria-label="Results and controls">
+  <div class="board" id="board" aria-live="polite"></div>
+  <div class="msg"><p id="status" aria-live="polite"></p><p id="calib"></p></div>
+  <div class="ctl">
+    <div class="sub" id="liveCtl">
       <button id="camStop" disabled>Stop</button>
-      <label class="row" style="gap:6px"><input type="checkbox" id="speak" style="width:22px;height:22px"> Speak results</label>
+      <button class="pri" id="camStart">Start camera</button>
+      <button id="camSample">Run sample</button>
     </div>
-    <p class="mut" id="liveInfo">Put the phone on a stand, landscape, with the whole table in view. Use bright light: the shorter the shutter, the sharper the ball.</p>
-  </div>
-  <div id="clipCtl" hidden>
-    <div class="row" style="margin-top:12px">
-      <label class="btn pri" for="file">Choose slow-motion clip</label><input type="file" id="file" accept="video/*,.mov,.mp4">
-      <button id="sample">Try the 240 fps sample clip</button>
+    <div class="sub" id="clipCtl" hidden>
+      <label class="btn pri" for="file">Choose clip</label><input type="file" id="file" accept="video/*,.mov,.mp4">
+      <button id="sample">Sample clip</button>
+      <button class="pri full" id="go" disabled>Analyse clip</button>
     </div>
-    <p class="mut" id="info">Record in the Camera app's <b>Slo-mo</b> mode at 240 fps, landscape, with the whole table in view, using a two-tone ball (one half orange, one half white).</p>
+    <button id="autoTable">Find table</button>
+    <button id="mCorners">Tap corners</button>
   </div>
-</section>
-
-<section class="card" aria-labelledby="h4" id="results">
-  <h2 id="h4">Last flight</h2>
-  <div class="board" id="board"><p class="mut wide2">Each flight appears here as soon as the ball bounces or is hit back.</p></div>
-</section>
-
-<section class="card" aria-labelledby="h2">
-  <h2 id="h2">Calibrate</h2>
-  <div class="row">
-    <button id="autoTable" class="pri">Find table automatically</button>
-    <button id="mCorners" class="on">Tap table corners</button>
-    <button id="mBall">Tap the ball's colour</button>
-    <button id="clear">Clear</button>
-  </div>
-  <p class="mut" id="calib">Tap the four corners of the table top, going round the table. This tells SpinLab where the camera is.</p>
-  <div class="row">
-    <label id="fpsLbl" hidden>Frame rate <select id="fps"><option value="0">From file</option><option>120</option><option>240</option><option>480</option><option>960</option></select></label>
-    <label>Marker half <select id="marker"><option>White</option><option>Black</option></select></label>
-    <label>Ball hue <input type="number" id="hue" min="0" max="360" step="1" value="28"></label>
-    <label>Field of view <input type="number" id="fov" min="20" max="130" step="1" value="69"></label>
-  </div>
-  <div id="clipGo" hidden>
-    <button class="pri" id="go" disabled style="margin-top:12px">Analyse every frame</button>
-    <div class="bar" style="margin:14px 0 8px"><i id="prog"></i></div>
-  </div>
-  <p class="mut" id="status" aria-live="polite"></p>
-</section>
-
-<section class="card wide" aria-labelledby="h5">
-  <h2 id="h5">Flights</h2>
-  <div class="scroll"><table class="stack"><thead><tr><th>Flight</th><th class="n">Spin</th><th>Type</th><th class="n">Speed</th><th>Fit</th></tr></thead><tbody id="rows"></tbody></table></div>
-  <p class="mut" id="truth"></p>
-</section>
-
-<section class="card wide">
-  <details><summary>How it works and its limits</summary>
-  <ol>
-    <li>Each camera frame is searched for the orange ball, first at half size, then at full resolution around it. While the ball flies, only a small window around its predicted position is read, so the phone keeps up with 60 frames a second.</li>
-    <li>The four table corners give the camera's position and angle, so every frame gives the ball's direction from the camera, and its size gives the distance.</li>
-    <li><b>Live (60 fps):</b> the ball turns several times between frames, so spin can't be counted directly. Instead SpinLab fits a flight model (gravity, air drag and the Magnus force of the spin) to the ball's 3D path: how the flight bends gives the topspin and sidespin. When the white half is sharp, its (aliased) turning then pins the exact rate and adds the corkscrew. The ± figure is the uncertainty.</li>
-    <li><b>Slow-motion clips (240 fps):</b> the white half is followed frame by frame, which gives the full spin axis and rate directly; the phone's decoder reads every captured frame.</li>
-  </ol>
-  <p class="mut">Live works best in bright light (shutter 1/500 s or shorter) and for flights longer than about 8 frames: very fast drives cross the table in 0.1 s and give few frames. Spin about the flight line (corkscrew) doesn't bend the flight and is only shown when the marker resolves it. Tests on rendered 60 fps video with a 1/500 s shutter: topspin and sidespin within 6 rps, speed within 5 %, for all but the fastest drive. The measurement runs in the WebAssembly build of the same Rust code as the Windows app.</p>
-  </details>
 </section>
 </main>
+
+<dialog id="dFlights" aria-labelledby="h5">
+  <div class="dh"><h2 id="h5">Flights</h2><form method="dialog"><button>Done</button></form></div>
+  <div class="db">
+    <table><thead><tr><th>#</th><th>Spin</th><th class="n">Speed</th><th>Fit</th></tr></thead><tbody id="rows"></tbody></table>
+    <p class="mut" id="noFlights">No flights yet.</p>
+    <p class="mut" id="truth"></p>
+  </div>
+</dialog>
+
+<dialog id="dSetup" aria-labelledby="h2">
+  <div class="dh"><h2 id="h2">Setup</h2><form method="dialog"><button>Done</button></form></div>
+  <div class="db">
+    <div class="form">
+      <label>Marker half <select id="marker"><option>White</option><option>Black</option></select></label>
+      <label>Ball hue (°) <input type="number" id="hue" min="0" max="360" step="1" value="28"></label>
+      <label>Field of view (°) <input type="number" id="fov" min="20" max="130" step="1" value="69"></label>
+      <label id="fpsLbl" hidden>Frame rate <select id="fps"><option value="0">From file</option><option>120</option><option>240</option><option>480</option><option>960</option></select></label>
+    </div>
+    <div class="form">
+      <button id="mBall">Tap the ball's colour</button>
+      <button id="clear">Clear table outline</button>
+    </div>
+    <label class="check"><input type="checkbox" id="speak"> Speak each result</label>
+    <p class="mut" id="info"></p>
+  </div>
+</dialog>
+
+<dialog id="dHelp" aria-labelledby="h6">
+  <div class="dh"><h2 id="h6">How it works</h2><form method="dialog"><button>Done</button></form></div>
+  <div class="db">
+    <p><b>Filming:</b> put the phone on a stand, landscape, with the whole table in view, and use bright light (the shorter the shutter, the sharper the ball). Use a two-tone ball: one half orange, one half white. For Slo-mo, record in the Camera app's Slo-mo mode at 240 fps.</p>
+    <ol>
+      <li><b>Table:</b> SpinLab finds the table top by its colour and fits its four edges. That gives the camera's position and angle. If the drawn outline is off, use <i>Tap corners</i> and tap them going round the table.</li>
+      <li><b>Ball:</b> each frame is searched for the orange ball; while it flies only a small window around it is read, so the phone keeps up with the camera. Its size gives its distance.</li>
+      <li><b>Live (60 fps):</b> the ball turns several times between frames, so a flight model (gravity, drag and the Magnus force of the spin) is fitted to its 3D path: the bend gives topspin and sidespin. A sharp white half then pins the exact rate and adds corkscrew. The ± figure is the uncertainty.</li>
+      <li><b>Slo-mo (240 fps):</b> the white half is followed frame by frame, giving the spin axis and rate directly.</li>
+    </ol>
+    <p class="mut">Limits: very fast drives give few live frames; at a slow shutter the ball smears. Tests on rendered 60 fps video (1/500 s shutter): topspin and sidespin within 6 rps, speed within 5 %, for all but the fastest drive.</p>
+  </div>
+</dialog>
 <script>
 {
 const $=id=>document.getElementById(id);
@@ -167,14 +214,17 @@ const callJ=(fn,obj)=>call(fn,enc8.encode(JSON.stringify(obj)));
 function size(){return live?{w:live.w,h:live.h,fps:live.fps}:clip?{w:clip.track.width,h:clip.track.height,fps:fpsClip()}:null}
 function profile(w){return{view:'AnyAngle',ball_hue:+$('hue').value,hue_tol:14,marker:$('marker').value,fov_deg:+$('fov').value,fov_from_table:true,table:corners.length===4?corners:null,min_radius_px:2.5,max_radius_px:Math.max(60,w/16)}}
 function cfg(){const s=size();return{width:s.w,height:s.h,fps:s.fps,profile:profile(s.w)}}
-function setStage(w,h){cv.width=w;cv.height=h;$('stage').style.aspectRatio=w+'/'+h;$('empty').hidden=true;cv.hidden=false}
+function setStage(w,h){cv.width=w;cv.height=h;$('empty').hidden=true;cv.hidden=false;fit()}
+// Size the picture to the largest box of its aspect ratio that fits the free space.
+function fit(){const s=size(),wr=$('wrap'),ar=s?s.w/s.h:16/9,aw=wr.clientWidth,ah=wr.clientHeight;let w=aw,h=aw/ar;if(h>ah){h=ah;w=ah*ar}const st=$('stage').style;st.width=Math.floor(w)+'px';st.height=Math.floor(h)+'px'}
+new ResizeObserver(fit).observe($('wrap'));
 function recalibrate(){
   calib=null;const s=size();
   if(s&&W&&corners.length===4)calib=callJ(W.sl_calibrate,cfg());
   const c=$('calib');
-  if(corners.length<4)c.textContent=corners.length?`Corner ${corners.length+1} of 4: keep going round the table.`:'Tap the four corners of the table top, going round the table. This tells SpinLab where the camera is.';
-  else if(calib&&calib.ok){c.textContent=`Camera ${calib.height_m.toFixed(2)} m above the table, ${calib.distance_m.toFixed(2)} m from its centre. Field of view ${calib.fov_deg.toFixed(0)}°${calib.fov_estimated?' (from the table)':''}; corners fit to ${calib.reprojection_px.toFixed(1)} px.`;if(calib.fov_estimated)$('fov').value=Math.round(calib.fov_deg)}
-  else c.textContent='Those corners do not form a table seen from above it. Clear and tap them again, going round the table.';
+  if(corners.length<4)c.textContent=corners.length?`Corner ${corners.length+1} of 4: keep going round the table.`:(s?'Tap Find table, or tap the four table corners going round it.':'');
+  else if(calib&&calib.ok){c.textContent=`Table set: camera ${calib.height_m.toFixed(2)} m high, ${calib.distance_m.toFixed(2)} m from the table, ${calib.fov_deg.toFixed(0)}° view.`;if(calib.fov_estimated)$('fov').value=Math.round(calib.fov_deg)}
+  else c.textContent='Those corners are not a table seen from above. Tap corners again, going round the table.';
   if(live&&live.running&&worker){worker.postMessage({type:"begin",cfg:cfg()});live.tr=null}
   draw();
 }
@@ -192,6 +242,7 @@ function draw(ball){
     if(pts.length){const p=pts[0];ctx.fillStyle=col;ctx.font=`700 ${20*sc}px Inter,sans-serif`;ctx.fillText(f.n+1,p[1]+8*sc,p[2]-8*sc)}
   });ctx.globalAlpha=1;
   if(ball){ctx.strokeStyle='#5ee08a';ctx.lineWidth=2.5*sc;ctx.beginPath();ctx.arc(ball.x,ball.y,ball.r+5*sc,0,7);ctx.stroke()}
+  $('mCorners').classList.toggle('on',tapMode==='corners'&&corners.length<4);
   const h=$('hint');h.hidden=!((tapMode==='corners'&&corners.length<4)||tapMode==='ball');
   h.textContent=tapMode==='ball'?'Tap the coloured half of the ball':`Tap corner ${corners.length+1} of 4`;
 }
@@ -215,8 +266,8 @@ function findTable(img,silent){
   if(!W||!img)return false;
   const n=img.data.length,p=W.sl_alloc(n);new Uint8Array(W.memory.buffer,p,n).set(img.data);
   const r=out(W.sl_find_table(p,img.width,img.height));W.sl_free(p,n);
-  if(r.found){corners=r.corners;recalibrate();if(calib&&calib.ok){$('calib').textContent='Table found automatically. '+$('calib').textContent+' Check the outline; if it is off, Clear and tap the corners.';return true}}
-  if(!silent){corners=[];recalibrate();$('calib').textContent='Could not find the table automatically. Make sure all of the table top is in view, or tap the four corners.'}
+  if(r.found){corners=r.corners;recalibrate();if(calib&&calib.ok){$('calib').textContent=$('calib').textContent.replace('Table set','Table found')+' Check the outline.';return true}}
+  if(!silent){corners=[];recalibrate();$('calib').textContent='Table not found. Get all of the table top in view, or tap its four corners.'}
   return false;
 }
 function snapshot(){
@@ -224,9 +275,11 @@ function snapshot(){
   if(live)return live.snap||null;
   return base;
 }
-function setTap(m){tapMode=m;$('mCorners').classList.toggle('on',m==='corners');$('mBall').classList.toggle('on',m==='ball');draw()}
-$('mCorners').onclick=()=>setTap('corners');$('mBall').onclick=()=>setTap('ball');
-$('clear').onclick=()=>{corners=[];recalibrate()};
+function setTap(m){tapMode=m;$('mCorners').classList.toggle('on',m==='corners'&&corners.length<4);$('mBall').classList.toggle('on',m==='ball');draw()}
+$('mCorners').onclick=()=>{corners=[];setTap('corners');recalibrate()};$('mBall').onclick=()=>{$('dSetup').close();setTap('ball')};
+for(const [b,d] of [['openFlights','dFlights'],['openSetup','dSetup'],['openHelp','dHelp']])$(b).onclick=()=>$(d).showModal();
+for(const d of document.querySelectorAll('dialog'))d.addEventListener('click',e=>{if(e.target===d)d.close()});
+$('clear').onclick=()=>{corners=[];recalibrate();$('dSetup').close()};
 $('autoTable').onclick=()=>{const img=snapshot();if(!img){status('Start the camera or open a clip first.',true);return}findTable(img,false)};
 for(const id of ['hue','fov','marker'])$(id).onchange=()=>{save();recalibrate()};
 $('speak').onchange=save;
@@ -235,18 +288,22 @@ $('speak').onchange=save;
 function spinTxt(f){return f.has_spin?f1(f.spin_rps)+(f.spin_from_curve&&f.spin_sigma_rps!=null&&f.spin_sigma_rps>1.05?' ±'+f1(f.spin_sigma_rps):''):'–'}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function showBoard(f){
-  if(!f){$('board').innerHTML='<p class="mut wide2">No flights yet.</p>';return}
+  if(!f){$('board').innerHTML=
+   `<div class="tile big"><span>Spin</span><b>– <small>rps</small></b><span>waiting for a flight</span></div>`+
+   `<div class="tile big"><span>Speed after the hit</span><b>– <small>m/s</small></b><span>&nbsp;</span></div>`+
+   `<div class="three"><div class="tile"><span>Topspin</span><b>–</b><span>rps</span></div><div class="tile"><span>Sidespin</span><b>–</b><span>rps</span></div><div class="tile"><span>Corkscrew</span><b>–</b><span>rps</span></div></div>`;return}
   const top=f.topspin_rps,side=f.sidespin_rps>0?'curves left':f.sidespin_rps<0?'curves right':'rps';
   $('board').innerHTML=
-   `<div class="tile big"><span>Flight ${f.n+1} · spin</span><b>${spinTxt(f)} <small style="font-size:.42em">rps</small></b><span>${esc(f.kind)}</span></div>`+
-   `<div class="tile big"><span>Speed after the hit</span><b>${f1(f.speed_ms)} <small style="font-size:.42em">m/s</small></b><span>spin effect ${f1(f.spin_effect_g)} g</span></div>`+
+   `<div class="tile big"><span>Flight ${f.n+1} · spin</span><b>${spinTxt(f)} <small>rps</small></b><span>${esc(f.kind)}</span></div>`+
+   `<div class="tile big"><span>Speed after the hit</span><b>${f1(f.speed_ms)} <small>m/s</small></b><span>spin effect ${f1(f.spin_effect_g)} g</span></div>`+
    (f.three_d?`<div class="three"><div class="tile"><span>${top<0?'Backspin':'Topspin'}</span><b>${f1(Math.abs(top))}</b><span>rps</span></div><div class="tile"><span>Sidespin</span><b>${f1(Math.abs(f.sidespin_rps))}</b><span>${side}</span></div><div class="tile"><span>Corkscrew</span><b>${f.corkscrew_rps==null?'–':f1(Math.abs(f.corkscrew_rps))}</b><span>${f.corkscrew_rps==null?'not seen':'rps'}</span></div></div>`:'')+
-   `<div class="tile wide2"><span>Fit: <b class="q-${esc(f.quality)}" style="display:inline;font:600 15px Inter">${esc(f.quality)}</b> · ${f.frames} frames · spin from ${f.spin_from_curve?(f.corkscrew_rps!=null?'flight curve + marker':'flight curve'):'marker'}${f.near_limit?' · near the frame-rate limit':''}${f.distance_m!=null?' · '+f.distance_m+' m from camera':''}</span></div>`;
+   `<div class="fitline">Fit <b class="q-${esc(f.quality)}">${esc(f.quality)}</b> · ${f.frames} frames · spin from ${f.spin_from_curve?(f.corkscrew_rps!=null?'flight curve + marker':'flight curve'):'marker'}${f.near_limit?' · near the frame-rate limit':''}${f.distance_m!=null?' · '+f.distance_m+' m away':''}</div>`;
 }
 function showRows(){
-  $('rows').innerHTML=flights.map((f,k)=>`<tr data-k="${k}" class="${(live?k===0:k===sel)?'sel':''}"><td><span class="dot" style="background:${COLORS[f.n%COLORS.length]}"></span>${f.n+1}</td><td class="n">${spinTxt(f)} rps</td><td>${esc(f.kind)}</td><td class="n">${f1(f.speed_ms)} m/s</td><td class="q-${esc(f.quality)}">${esc(f.quality)}</td></tr>`).join('');
+  $('rows').innerHTML=flights.map((f,k)=>`<tr data-k="${k}" class="${(live?k===0:k===sel)?'sel':''}"><td><span class="dot" style="background:${COLORS[f.n%COLORS.length]}"></span>${f.n+1}</td><td><b>${spinTxt(f)} rps</b><br><span class="mut" style="font-size:12px">${esc(f.kind)}</span></td><td class="n">${f1(f.speed_ms)} m/s</td><td class="q-${esc(f.quality)}">${esc(f.quality)}</td></tr>`).join('');
+  const n=flights.length;$('count').hidden=!n;$('count').textContent=n;$('noFlights').hidden=!!n;
 }
-$('rows').addEventListener('click',e=>{const tr=e.target.closest('tr');if(tr){sel=+tr.dataset.k;showBoard(flights[sel]);showRows();draw()}});
+$('rows').addEventListener('click',e=>{const tr=e.target.closest('tr');if(tr){sel=+tr.dataset.k;showBoard(flights[sel]);showRows();draw();$('dFlights').close()}});
 
 // ---------- live camera ----------
 // Camera frames go to a Web Worker as VideoFrames. The worker tracks the ball: while it
@@ -260,11 +317,11 @@ function callJ(fn,o){const b=enc.encode(JSON.stringify(o)),p=W.sl_alloc(b.length
 let buf=0,cap=0;
 function run(vf,sx,sy,sw,sh,dw,dh,scale,idx){
   if(oc.width!==dw||oc.height!==dh){oc.width=dw;oc.height=dh}
-  const ta=performance.now();g.drawImage(vf,sx,sy,sw,sh,0,0,dw,dh);
+  g.drawImage(vf,sx,sy,sw,sh,0,0,dw,dh);
   const d=g.getImageData(0,0,dw,dh).data,n=d.length;
   if(n>cap){if(buf)W.sl_free(buf,cap);cap=n;buf=W.sl_alloc(cap)}
   new Uint8Array(W.memory.buffer,buf,n).set(d);
-  const tb=performance.now();const res=out(W.sl_live_frame(buf,dw,dh,sx,sy,scale,idx));const tc=performance.now();(self.prof=self.prof||{read:0,wasm:0,n:0,coarse:0});self.prof.read+=tb-ta;self.prof.wasm+=tc-tb;self.prof.n++;if(scale>1)self.prof.coarse++;return res;
+  return out(W.sl_live_frame(buf,dw,dh,sx,sy,scale,idx));
 }
 function crop(vf,cx,cy,half,idx){
   const x0=Math.max(0,Math.floor(cx-half)),y0=Math.max(0,Math.floor(cy-half));
@@ -298,7 +355,7 @@ onmessage=async e=>{
     if(m.type==='init'){const stub=new Proxy({},{get:()=>()=>{throw new Error('import')}});W=(await WebAssembly.instantiate(m.wasm,new Proxy({},{get:()=>stub}))).instance.exports;oc=new OffscreenCanvas(16,16);g=oc.getContext('2d',{willReadFrequently:true});postMessage({type:'ready'})}
     else if(m.type==='begin'){callJ(W.sl_begin,m.cfg);S={w:m.cfg.width,h:m.cfg.height,tr:null,pv:null}}
     else if(m.type==='frame'){frame(m.frame,m.idx)}
-    else if(m.type==="flush"){postMessage({type:"flush",prof:self.prof,flights:out(W.sl_live_flush()).flights||[]});self.prof=null}
+    else if(m.type==="flush"){postMessage({type:"flush",flights:out(W.sl_live_flush()).flights||[]})}
   }catch(err){try{m.frame&&m.frame.close()}catch(_){}postMessage({type:'error',message:String(err&&err.message||err)})}
 };`;
 let worker=null,wasmBytes=null;
@@ -319,7 +376,7 @@ function addFlight(f){
 function onWorker(e){
   const m=e.data,L=live;
   if(m.type==='error'){status('Analysis error: '+m.message,true);if(L)L.inflight=Math.max(0,L.inflight-1);return}
-  if(m.type==="flush"){window.spinlabProf=m.prof;(m.flights||[]).forEach(addFlight);return}
+  if(m.type==="flush"){(m.flights||[]).forEach(addFlight);return}
   if(m.type!=='det'||!L)return;
   L.inflight--;L.wms+=m.ms;L.wn++;if(m.found){L.found++;L.ball={x:m.x,y:m.y,r:m.r,i:m.idx}}
   (m.flights||[]).forEach(addFlight);
@@ -453,7 +510,7 @@ async function openClip(file,sample){
     base=await firstFrame();
     corners=[];
     $('info').textContent=`${file.name||'Clip'} · ${t.width}×${t.height} · ${t.samples.length} frames at ${t.fps.toFixed(t.fps%1?1:0)} fps (${(t.samples.length/t.fps).toFixed(1)} s of capture) · ${t.codec.startsWith('hv')?'HEVC':'H.264'}`+(t.fps<=61?' · if this was Slo-mo, set the frame rate to 240':'');
-    $('go').disabled=false;status('Ready. Calibrate, then analyse.');
+    $('go').disabled=false;status(t.fps<=61?`Ready. The file says ${t.fps.toFixed(0)} fps: if it was Slo-mo, set 240 fps in Setup.`:'Ready. Check the table outline, then Analyse.');
     recalibrate();if(!findTable(base,true)&&sample){corners=CORNERS.map(c=>c.slice());recalibrate()}
   }catch(e){status(e.message,true);clip=null;$('go').disabled=true}
 }
@@ -510,7 +567,7 @@ function setMode(m){
   $('tLive').classList.toggle('on',m==='live');$('tClip').classList.toggle('on',m==='clip');
   $('liveCtl').hidden=m!=='live';$('clipCtl').hidden=m!=='clip';$('clipGo').hidden=m!=='clip';$('fpsLbl').hidden=m!=='clip';
   vid.hidden=true;clip=null;base=null;flights=[];showRows();showBoard(null);$('truth').textContent='';cv.hidden=true;$('empty').hidden=false;
-  status(m==='live'?'Start the camera, then tap the table corners on the picture.':'Choose a clip first.');
+  fit();$('info').textContent='';status(m==='live'?'Put the phone on a stand, landscape, and start the camera.':'Choose a Slo-mo clip, or try the sample.');recalibrate();
 }
 $('tLive').onclick=()=>setMode('live');$('tClip').onclick=()=>setMode('clip');
 setMode('live');
