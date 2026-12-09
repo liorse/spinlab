@@ -594,6 +594,7 @@ function onTracker(e){
   if(m.type==='error'){if(L){L.tbusy=false;frameTrouble(L,m.message)}return}
   if(m.type!=='track'||!L)return;
   L.tbusy=false;L.tms=m.ms;
+  L.tn=(L.tn||0)+1;if(m.found)L.tok=(L.tok||0)+1;if(m.moved)L.tmv=(L.tmv||0)+1;
   if(m.blank){L.tblank=(L.tblank||0)+1;if(L.tblank>=2){L.tblank=0;frameTrouble(L,'table tracker')}return}
   // Corners changed meanwhile (Find table, a tap): this answer is stale.
   if(JSON.stringify(m.sent)!==JSON.stringify(corners.map(c=>[c[0],c[1]])))return;
@@ -702,7 +703,7 @@ function stopLive(){
   if(worker)worker.postMessage({type:'flush'});
   if(vid.srcObject){vid.srcObject.getTracks().forEach(t=>t.stop());vid.srcObject=null}
   vid.pause();live=null;$('camStop').disabled=true;$('liveDot').hidden=true;
-  if(!L.blankSaid)status(`Stopped · ${flights.length} flight${flights.length===1?'':'s'} measured · ball found in ${L.found} of ${L.wn} frames (search hits ${L.cand||0}; frames changed while read ${L.chg||0} of ${L.chk||0})${L.picNote?' · '+L.picNote:''}.`);
+  if(!L.blankSaid)status(`Stopped · ${flights.length} flight${flights.length===1?'':'s'} measured · ball found in ${L.found} of ${L.wn} frames (search hits ${L.cand||0}; frames changed while read ${L.chg||0} of ${L.chk||0}) · table checks ${L.tn||0}, matched ${L.tok||0}, moves followed ${L.tmv||0}${L.kind==='camera'?' · '+($('ballKind').value==='Dotted'?'white ball with dots':'two-tone ball, hue '+$('hue').value+'°'):''}${L.picNote?' · '+L.picNote:''}.`);
   if(mode==='live'){base=null;draw()}
 }
 function onFrame(now,meta){
