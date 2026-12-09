@@ -223,7 +223,9 @@ function size(){return live?{w:live.w,h:live.h,fps:live.fps}:clip?{w:clip.track.
 const dotted=()=>$('ballKind').value==='Dotted';
 function ballUi(){for(const e of document.querySelectorAll('#dSetup .tt'))e.hidden=dotted()}
 ballUi();
-function profile(w){return{view:'AnyAngle',ball:$('ballKind').value,ball_hue:+$('hue').value,hue_tol:14,marker:$('marker').value,fov_deg:+$('fov').value,fov_from_table:true,table:corners.length===4?corners:null,min_radius_px:2.5,max_radius_px:Math.max(60,w/16)}}
+// The samples film the orange two-tone ball with a white half, whatever ball is set up.
+const sampleOn=()=>live?live.kind==='sample':isSample;
+function profile(w){const s=sampleOn();return{view:'AnyAngle',ball:s?'TwoTone':$('ballKind').value,ball_hue:s?28:+$('hue').value,hue_tol:14,marker:s?'White':$('marker').value,fov_deg:+$('fov').value,fov_from_table:true,table:corners.length===4?corners:null,min_radius_px:2.5,max_radius_px:Math.max(60,w/16)}}
 function cfg(){const s=size();return{width:s.w,height:s.h,fps:s.fps,profile:profile(s.w)}}
 function setStage(w,h){cv.width=w;cv.height=h;$('empty').hidden=true;cv.hidden=false;fit()}
 // Size the picture to the largest box of its aspect ratio that fits the free space.
@@ -640,7 +642,7 @@ async function startLive(kind){
     setStage(w,h);vid.hidden=kind!=='camera';$('liveDot').hidden=false;
     recalibrate();wk.postMessage({type:'begin',cfg:cfg()});
     $('camStop').disabled=false;
-    live.note=`${w}×${h} at ${live.fps} fps`+note+(live.fps<50?' · below 50 fps spin is less certain':'');
+    live.note=`${w}×${h} at ${live.fps} fps`+note+(kind==='camera'&&$('ballKind').value==='Dotted'?' · ball: white with black dots':'')+(live.fps<50?' · below 50 fps spin is less certain':'');
     status(live.note);
     if(kind==='camera'){await checkPictures(live,vid);status(live.note);vid.requestVideoFrameCallback(onFrame);if(corners.length<4)setTimeout(()=>{if(live&&live.kind==='camera'&&corners.length<4&&findTable(snapshot(),true)&&worker)worker.postMessage({type:'begin',cfg:cfg()})},1000)}
     else playSample(live,dec);
